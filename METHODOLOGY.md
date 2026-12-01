@@ -39,7 +39,7 @@ The reference is [EcoIndex_python](https://github.com/cnumr/EcoIndex_python), th
 Differences with an EcoIndex result:
 
 - **Pages after the first one.** They are loaded in the same browser as the previous ones, from a click on a link or a button. The browser reuses the files it already has in its cache, and a site that navigates client-side (Nuxt, Next…) only downloads the content of the new page. This applies the same way to every site, whatever its technology: a site that reloads the whole page on each click gets its scripts, styles and fonts back from the cache as well.
-- **Browser engine.** The tool uses Chromium; EcoIndex currently uses Firefox. Image formats, prefetching or third-party scripts can differ from one browser to the other.
+- **Browser engine.** The tool uses Chromium, by default the build bundled with Playwright; it can also run in another Chromium-based browser, such as Google Chrome or Microsoft Edge. EcoIndex currently uses Firefox. Image formats, prefetching or third-party scripts can differ from one browser to the other, and from one version to the next: each run records the browser and its version, so two runs made with different browsers can be told apart.
 - **Timing.** EcoIndex waits a fixed time before and after scrolling. The tool waits for the network to go idle, then pauses, before and after scrolling (see `settle` in the README). A request that starts late can fall on either side of the measurement in both tools.
 - **Settings.** A journey can change the window size, turn the scroll off or limit its duration. With other settings than the defaults, the score of the first page is no longer comparable with an EcoIndex result.
 

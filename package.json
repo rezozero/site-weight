@@ -1,6 +1,6 @@
 {
   "name": "@rezo-zero/site-weight",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "CLI to measure network weight of a user journey with Playwright.",
   "repository": {
     "type": "git",
@@ -36,7 +36,10 @@
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
+  "peerDependencies": {
+    "playwright": ">=1.50 <2"
+  },
+  "devDependencies": {
     "playwright": "^1.58.2"
   },
   "packageManager": "pnpm@12.11.2"

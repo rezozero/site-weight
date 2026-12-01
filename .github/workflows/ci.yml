@@ -41,7 +41,8 @@ jobs:
         with:
           node-version: 24
       # Installs the tarball npm would publish into a fresh CommonJS project,
-      # so a file missing from "files" or an ESM loading issue fails here.
+      # so a file missing from "files" or an ESM loading issue fails here. The
+      # project has no Playwright: npm installs the peer dependency by itself.
       - name: Install the packed tarball
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
