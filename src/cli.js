@@ -2,6 +2,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { checkJourney } from "./flow/check-journey.js";
 import { loadConfig } from "./flow/load-config.js";
 import { runJourney } from "./flow/run-journey.js";
 import { writeReport } from "./flow/write-report.js";
@@ -12,6 +13,9 @@ const USAGE = `Usage: site-weight <journey.js|folder> [options]
 
 Options:
   --out <dir>        Folder that receives one sub-folder per run (default: <journey folder>/reports)
+  --check            Performs the journey to validate it, without measuring it nor writing reports;
+                     exits with 1 at the first step that fails
+  --json             With --check, prints the result as JSON on stdout
   --viewport <WxH>   Browser viewport, e.g. 1920x1080 (default: the journey "viewport", else 1920x1080)
   --headed           Show the browser window instead of running headless
   --channel <name>   Browser channel installed on this machine, e.g. chrome, msedge
@@ -33,6 +37,8 @@ function parseCliArgs(args) {
       allowPositionals: true,
       options: {
         out: { type: "string" },
+        check: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
         viewport: { type: "string" },
         headed: { type: "boolean", default: false },
         channel: { type: "string" },
@@ -52,6 +58,13 @@ function parseCliArgs(args) {
     throw new UsageError("Expected exactly one journey path.");
   }
 
+  if (values.json && !values.check) {
+    throw new UsageError("--json requires --check.");
+  }
+  if (values.check && values.out !== undefined) {
+    throw new UsageError("--check writes no report: --out does not apply.");
+  }
+
   let viewport;
   if (values.viewport !== undefined) {
     viewport = parseViewport(values.viewport);
@@ -69,6 +82,8 @@ function parseCliArgs(args) {
     outRoot: values.out === undefined ? undefined : path.resolve(process.cwd(), values.out),
     viewport,
     headed: values.headed,
+    check: values.check,
+    json: values.json,
   };
 }
 
@@ -97,9 +112,16 @@ async function main() {
     return;
   }
 
+  // --check keeps stdout for its result: progress goes to stderr.
+  const progress = options.check ? (message) => console.error(`[journey] ${message}`) : logProgress;
   const { cfg, cfgPath } = await loadConfig(options.journeyPath);
-  logProgress(`Loading config from ${cfgPath}`);
-  logProgress(`Config loaded (name: ${cfg.name || "journey"}, steps: ${cfg.steps?.length || 0})`);
+  progress(`Loading config from ${cfgPath}`);
+  progress(`Config loaded (name: ${cfg.name || "journey"}, steps: ${cfg.steps?.length || 0})`);
+
+  if (options.check) {
+    await runCheck(cfg, options, progress);
+    return;
+  }
 
   const { report, outDir, runId, requestDetails, incomplete } = await runJourney({
     cfg,
@@ -136,6 +158,40 @@ async function main() {
   console.log(`OK: ${versionsPath}`);
   if (incomplete) {
     console.error("Journey stopped on a step timeout: the reports only cover the steps before it.");
+    process.exitCode = 1;
+  }
+}
+
+function formatCheckedStep(step) {
+  const line = `Step ${step.index} ${step.status} "${step.name}" ${step.url}`;
+  return step.status === "ok" ? line : `${line} - ${step.reason} (${step.detail})`;
+}
+
+async function runCheck(cfg, options, progress) {
+  const result = await checkJourney({
+    cfg,
+    viewport: options.viewport,
+    headed: options.headed,
+    channel: options.channel,
+    executablePath: options.executablePath,
+    onProgress: progress,
+    onStep: options.json ? undefined : (step) => console.log(formatCheckedStep(step)),
+  });
+
+  if (options.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    for (const warning of result.warnings) {
+      console.log(`Warning: steps ${warning.steps.join(" and ")} both reach ${warning.url}`);
+    }
+    const failed = result.steps.find((step) => step.status === "failed");
+    console.log(
+      failed
+        ? `Check failed at step ${failed.index}: ${failed.reason}`
+        : `Check passed: ${result.step_count} steps`
+    );
+  }
+  if (!result.ok) {
     process.exitCode = 1;
   }
 }

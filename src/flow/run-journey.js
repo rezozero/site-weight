@@ -5,8 +5,7 @@ import { chromium } from "playwright";
 import { logProgress, warnProgress } from "../utils/logger.js";
 import { computeEcoindex, computeJourneyEcoindex } from "../utils/ecoindex.js";
 import { createRunFolder } from "../utils/run-folder.js";
-import { sleep } from "../utils/time.js";
-import { normalizeTrailingSlash } from "../utils/url.js";
+import { sleep, StepTimeoutError, withTimeout } from "../utils/time.js";
 import { collectVersions } from "../utils/versions.js";
 import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
 import {
@@ -18,6 +17,7 @@ import {
   raiseResourceTimingBuffer,
   settle,
 } from "./collect-metrics.js";
+import { findLink, linkLocator } from "./find-link.js";
 
 // In "cumulative" mode, the transferred size and the request count of a step
 // (and the EcoIndex computed from them) cover the journey from its start.
@@ -40,16 +40,13 @@ function createModeAccumulator(mode) {
 
 const DEFAULT_STEP_TIMEOUT_MS = 120000;
 
-class StepTimeoutError extends Error {}
-
-// Rejects when `promise` takes longer than `ms`. The late promise keeps
-// running until the browser closes; Promise.race keeps its rejection handled.
-function withTimeout(promise, ms, message) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new StepTimeoutError(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+// The journey's `stepTimeoutMs`, validated, or the default.
+export function resolveStepTimeoutMs(cfg) {
+  const stepTimeoutMs = Number(cfg.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS);
+  if (!Number.isFinite(stepTimeoutMs) || stepTimeoutMs <= 0) {
+    throw new Error("Invalid config: stepTimeoutMs must be a positive number of milliseconds.");
+  }
+  return stepTimeoutMs;
 }
 
 // Pause between the two settle passes of a step, before scrolling: covers late
@@ -61,11 +58,7 @@ const DEFAULT_SETTLE_PAUSE_MS = 1000;
 // `executablePath`, the browser is Playwright's bundled Chromium.
 // Each run gets its own folder in `outRoot`, `<journey-folder>/reports/` by default.
 export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = false, channel, executablePath }) {
-  const stepTimeoutMs = Number(cfg.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS);
-  if (!Number.isFinite(stepTimeoutMs) || stepTimeoutMs <= 0) {
-    throw new Error("Invalid config: stepTimeoutMs must be a positive number of milliseconds.");
-  }
-
+  const stepTimeoutMs = resolveStepTimeoutMs(cfg);
   const browser = await chromium.launch({ headless: !headed, channel, executablePath });
   try {
     const versions = collectVersions(browser, { channel, executablePath });
@@ -111,34 +104,10 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
     }
 
     if (stepAction.action === "linkOrLocation") {
-      const absoluteTarget = normalizeTrailingSlash(stepAction.absoluteUrl);
-      const relativeTarget = normalizeTrailingSlash(stepAction.relativeUrl);
-      const linkMatch = await page.evaluate(
-        ({ absoluteTarget, relativeTarget }) => {
-          const normalize = (value) => {
-            if (typeof value !== "string") return value;
-            if (value === "/") return value;
-            return value.endsWith("/") ? value.slice(0, -1) : value;
-          };
-
-          const links = Array.from(document.querySelectorAll("a[href]"));
-          const absMatch = links.find((link) => normalize(link.href) === absoluteTarget);
-          if (absMatch) {
-            return { match: "absolute", href: absMatch.getAttribute("href") };
-          }
-
-          const relMatch = links.find((link) => normalize(link.getAttribute("href")) === relativeTarget);
-          if (relMatch) {
-            return { match: "relative", href: relMatch.getAttribute("href") };
-          }
-
-          return { match: "none", href: null };
-        },
-        { absoluteTarget, relativeTarget }
-      );
+      const linkMatch = await findLink(page, stepAction);
 
       if (linkMatch.match !== "none" && linkMatch.href) {
-        const locator = page.locator(`a[href=\"${linkMatch.href}\"]`).first();
+        const locator = linkLocator(page, linkMatch.href);
         try {
           await locator.scrollIntoViewIfNeeded();
           await locator.click({ timeout: 10000 });
