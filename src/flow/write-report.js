@@ -157,5 +157,8 @@ export function writeReport({ report, outDir, runId, requestDetails }) {
     fs.writeFileSync(requestsPath, JSON.stringify(requestDetails, null, 2), "utf-8");
   }
 
-  return { csvPath, technicalCsvPath, requestsPath };
+  const versionsPath = path.join(outDir, `versions_${runId}.json`);
+  fs.writeFileSync(versionsPath, JSON.stringify(requestDetails.versions, null, 2), "utf-8");
+
+  return { csvPath, technicalCsvPath, requestsPath, versionsPath };
 }
