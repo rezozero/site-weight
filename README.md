@@ -64,7 +64,7 @@ npx @rezo-zero/site-weight ./example.com/
 | `--viewport <WxH>` | Browser viewport, e.g. `1920x1080`. Overrides the journey's `viewport`. |
 | `--headed` | Shows the browser window, to watch or debug a journey. |
 | `--channel <name>` | Measures with a browser installed on the machine, by its Playwright [channel](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge): `chrome`, `chrome-beta`, `msedge`… |
-| `--executable-path <path>` | Measures with the given Chromium-based browser binary. |
+| `--executable-path <path>` | Measures with the given Chromium-based browser binary: a file path, relative to the current folder or absolute, not a command looked up in the `PATH`. |
 | `-h`, `--help` | Prints the usage. |
 
 The default viewport is 1920×1080, the window size EcoIndex measures with. With another viewport, the scores are no longer comparable with EcoIndex results.

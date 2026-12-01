@@ -74,10 +74,10 @@ function parseCliArgs(args) {
 
 // The browser to launch: the CLI options, else the environment, which serves
 // wrappers that cannot change the command line. Empty values count as unset.
-function resolveBrowser(values, env) {
-  const fromCli = values.channel !== undefined || values["executable-path"] !== undefined;
-  const channel = (fromCli ? values.channel : env.SITE_WEIGHT_CHANNEL) || undefined;
-  const executablePath = (fromCli ? values["executable-path"] : env.SITE_WEIGHT_EXECUTABLE_PATH) || undefined;
+function resolveBrowser(cliValues, env) {
+  const fromCli = cliValues.channel !== undefined || cliValues["executable-path"] !== undefined;
+  const channel = (fromCli ? cliValues.channel : env.SITE_WEIGHT_CHANNEL) || undefined;
+  const executablePath = (fromCli ? cliValues["executable-path"] : env.SITE_WEIGHT_EXECUTABLE_PATH) || undefined;
   if (channel && executablePath) {
     const source = fromCli
       ? "--channel and --executable-path"
