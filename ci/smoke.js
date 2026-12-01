@@ -70,6 +70,20 @@ const JOURNEYS = [
     expectedViewport: { width: 1024, height: 768 },
     expectedBrowser: { name: "chromium", channel: null, executable_path: BUNDLED_CHROMIUM_PATH },
   },
+  {
+    file: "journey.urls.js",
+    label: "journey.urls.js --executable-path",
+    runSlug: "smoke-urls",
+    // The bundled Chromium given by the CLI option, as a path relative to the
+    // working directory: the reports record it resolved.
+    cliArgs: ["--executable-path", path.relative(process.cwd(), BUNDLED_CHROMIUM_PATH)],
+    env: {},
+    useOutOption: false,
+    cumulative: true,
+    expectedPaths: ["/", "/page-2/"],
+    expectedViewport: { width: 1024, height: 768 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: BUNDLED_CHROMIUM_PATH },
+  },
 ];
 
 const HUMAN_COLUMNS = 13;
@@ -523,7 +537,7 @@ async function main() {
 
   try {
     for (const journey of JOURNEYS) {
-      const label = journey.file;
+      const label = journey.label ?? journey.file;
       // A temp CommonJS project outside the repository, like most user
       // projects: journey.js must still load as an ES module there.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "site-weight-smoke-"));
