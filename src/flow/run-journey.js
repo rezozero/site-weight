@@ -429,7 +429,6 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
     outDir,
     runId,
     requestDetails,
-    versions,
     incomplete,
   };
 }

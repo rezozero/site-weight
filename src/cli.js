@@ -101,7 +101,7 @@ async function main() {
   logProgress(`Loading config from ${cfgPath}`);
   logProgress(`Config loaded (name: ${cfg.name || "journey"}, steps: ${cfg.steps?.length || 0})`);
 
-  const { report, outDir, runId, requestDetails, versions, incomplete } = await runJourney({
+  const { report, outDir, runId, requestDetails, incomplete } = await runJourney({
     cfg,
     cfgPath,
     outRoot: options.outRoot,
@@ -115,7 +115,6 @@ async function main() {
     outDir,
     runId,
     requestDetails,
-    versions,
   });
 
   const journey = report.journeyEcoindex;
