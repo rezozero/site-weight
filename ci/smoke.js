@@ -124,13 +124,15 @@ function runCli(args, env) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI_PATH, ...args], { env });
     let output = "";
+    let stdout = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
+      stdout += chunk;
     });
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
-    child.on("close", (status) => resolve({ status, output }));
+    child.on("close", (status) => resolve({ status, output, stdout }));
   });
 }
 
@@ -425,6 +427,18 @@ const FAILURE_CASES = [
     output: new RegExp(MISSING_BROWSER_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   },
   {
+    label: "--json without --check",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--json"],
+    output: /--json requires --check/,
+  },
+  {
+    label: "--check with --out",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--check", "--out", "out"],
+    output: /--check writes no report: --out does not apply/,
+  },
+  {
     label: "invalid startUrl",
     journey: () => ({ name: "Smoke bad start", startUrl: "example.com", steps: [{ action: "noop" }] }),
     output: /steps require startUrl/,
@@ -490,6 +504,162 @@ async function checkFailureCase(failureCase, urls) {
     if (!KEEP_REPORTS) {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
+  }
+}
+
+// --check validates a journey without measuring it. `journey` is a smoke
+// journey file, or a function of the local site URL that builds one. Every
+// case must exit with `status` and leave no run folder behind; `verify` gets
+// the CLI output, its stdout parsed as JSON with --json, and the site URL.
+const CHECK_PAGE = "/check/";
+const checkUrlsJourney = (...paths) => ({ baseUrl }) => ({
+  name: "Smoke check urls",
+  urls: paths.map((urlPath) => new URL(urlPath, baseUrl).toString()),
+});
+const checkStepsJourney = (...steps) => ({ baseUrl }) => ({
+  name: "Smoke check steps",
+  startUrl: new URL(CHECK_PAGE, baseUrl).toString(),
+  // A step can be a function of the site URL, for a goto.
+  steps: [{ name: "Check page", action: "noop" }, ...steps.map((step) => (typeof step === "function" ? step(baseUrl) : step))],
+});
+
+// The single failed step of a --check --json result, after `okCount` passed ones.
+function checkFailedStep(json, { okCount, reason, urlPath, stepCount }, baseUrl, label) {
+  check(json.ok === false, `${label}: ok ${json.ok}, expected false`);
+  check(json.step_count === stepCount, `${label}: step_count ${json.step_count}, expected ${stepCount}`);
+  check(json.steps.length === okCount + 1, `${label}: ${json.steps.length} steps reported, expected ${okCount + 1}`);
+  check(json.steps.slice(0, okCount).every((step) => step.status === "ok"), `${label}: a step before the failure did not pass`);
+  const failed = json.steps.at(-1);
+  check(failed.index === okCount && failed.status === "failed", `${label}: last step ${JSON.stringify(failed)}`);
+  check(failed.reason === reason, `${label}: reason "${failed.reason}", expected "${reason}"`);
+  const expectedUrl = new URL(urlPath, baseUrl).toString();
+  check(failed.url === expectedUrl, `${label}: url ${failed.url}, expected ${expectedUrl}`);
+}
+
+const CHECK_CASES = [
+  {
+    label: "--check steps journey",
+    journey: "journey.steps.js",
+    cliArgs: ["--check"],
+    status: 0,
+    verify: ({ output }) => {
+      check(/^Step 1 ok "Page 2" http:\/\/\S+\/page-2\/$/m.test(output), `no passed line for step 1\n${output}`);
+      check(/^Check passed: 4 steps$/m.test(output), `no passed summary\n${output}`);
+      // Step 2 stays on page 2 and step 3 goes back to the landing page: no warning.
+      check(!/Warning/.test(output), `unexpected warning\n${output}`);
+    },
+  },
+  {
+    label: "--check --json urls journey",
+    journey: "journey.urls.js",
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    verify: ({ json, baseUrl }) => {
+      const urls = json.steps.map((step) => step.url);
+      const expected = ["/", "/page-2/"].map((urlPath) => new URL(urlPath, baseUrl).toString());
+      check(json.ok === true && json.step_count === 2, `ok ${json.ok}, step_count ${json.step_count}`);
+      check(JSON.stringify(urls) === JSON.stringify(expected), `urls ${urls.join(", ")}`);
+      check(json.steps.every((step) => step.status === "ok" && step.reason === null), `a step did not pass`);
+      check(json.warnings.length === 0, `warnings ${JSON.stringify(json.warnings)}`);
+    },
+  },
+  {
+    label: "--check menu journey that comes back to a page",
+    journey: checkStepsJourney(
+      { name: "Open the menu", action: "click", selector: "#menu-toggle" },
+      { name: "Page 2", action: "click", selector: "#menu a" },
+      { name: "Home", action: "click", selector: "nav a[href='/']" },
+      { name: "Page 2 again", action: "click", selector: "nav a[href='/page-2/']" },
+      (baseUrl) => ({ name: "Back to the landing page", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Home again", action: "click", selector: "main a[href='/']" },
+      (baseUrl) => ({ name: "Landing page again", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Anchor", action: "click", selector: "a[href='#top']" }
+    ),
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    // Coming back to the landing page and following an anchor do not warn.
+    verify: ({ json, baseUrl }) => {
+      check(json.ok === true && json.steps.length === 9, `ok ${json.ok}, ${json.steps.length} steps`);
+      const expected = [
+        { type: "duplicate url", url: new URL("/page-2/", baseUrl).toString(), steps: [2, 4] },
+        { type: "duplicate url", url: new URL("/", baseUrl).toString(), steps: [3, 6] },
+      ];
+      check(JSON.stringify(json.warnings) === JSON.stringify(expected), `warnings ${JSON.stringify(json.warnings)}`);
+    },
+  },
+  {
+    label: "--check link in a closed menu",
+    journey: checkStepsJourney(
+      { name: "Page 2", action: "click", selector: "#menu a" },
+      { name: "Never run", action: "noop" }
+    ),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "element not visible", urlPath: CHECK_PAGE, stepCount: 3 },
+      baseUrl,
+      label
+    ),
+  },
+  {
+    label: "--check missing selector",
+    journey: checkStepsJourney({ name: "Missing", action: "click", selector: "#missing" }),
+    cliArgs: ["--check"],
+    status: 1,
+    verify: ({ output }) => {
+      check(/^Step 1 failed "Missing" http:\/\/\S+\/check\/ - selector not found/m.test(output), `no failed line\n${output}`);
+      check(/^Check failed at step 1: selector not found$/m.test(output), `no failed summary\n${output}`);
+    },
+  },
+  ...[
+    ["link in a closed menu (urls)", "/page-2/", "element not visible", CHECK_PAGE],
+    ["covered link", "/check/covered/", "click intercepted", CHECK_PAGE],
+    ["no matching link", "/check/nowhere/", "fallback needed", CHECK_PAGE],
+    ["link that lands elsewhere", "/check/elsewhere/", "unexpected url", "/page-2/"],
+    ["link that does not navigate", "/check/stay/", "no navigation", CHECK_PAGE],
+  ].map(([name, target, reason, urlPath]) => ({
+    label: `--check ${name}`,
+    journey: checkUrlsJourney(CHECK_PAGE, target),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(json, { okCount: 1, reason, urlPath, stepCount: 2 }, baseUrl, label),
+  })),
+];
+
+async function runCheckCase(checkCase, baseUrl) {
+  const { label } = checkCase;
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "site-weight-smoke-"));
+  const journeyPath = path.join(workDir, "journey.js");
+  if (typeof checkCase.journey === "string") {
+    fs.copyFileSync(path.join(CI_DIR, checkCase.journey), journeyPath);
+  } else {
+    fs.writeFileSync(journeyPath, `export default ${JSON.stringify(checkCase.journey({ baseUrl }), null, 2)};\n`);
+  }
+  try {
+    const run = await runCli([workDir, ...checkCase.cliArgs], { ...process.env, SITE_WEIGHT_SMOKE_URL: baseUrl });
+    check(run.status === checkCase.status, `${label}: CLI exited with ${run.status}, expected ${checkCase.status}\n${run.output}`);
+    let json;
+    if (checkCase.cliArgs.includes("--json")) {
+      try {
+        json = JSON.parse(run.stdout);
+      } catch {
+        throw new Error(`${label}: stdout is not JSON\n${run.stdout}`);
+      }
+    }
+    try {
+      checkCase.verify({ output: run.output, json, baseUrl, label });
+    } catch (error) {
+      throw new Error(error.message.startsWith(label) ? error.message : `${label}: ${error.message}`);
+    }
+    check(!fs.existsSync(path.join(workDir, "reports")), `${label}: --check wrote a reports folder`);
+    console.log(`ok ${label}`);
+    return true;
+  } catch (error) {
+    console.error(`FAIL ${error.message}`);
+    return false;
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
@@ -573,6 +743,11 @@ async function main() {
     const closedUrl = `http://127.0.0.1:${await findClosedPort()}/`;
     for (const failureCase of FAILURE_CASES) {
       if (!(await checkFailureCase(failureCase, { baseUrl, closedUrl }))) {
+        failed = true;
+      }
+    }
+    for (const checkCase of CHECK_CASES) {
+      if (!(await runCheckCase(checkCase, baseUrl))) {
         failed = true;
       }
     }
