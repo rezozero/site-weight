@@ -6,7 +6,7 @@ import { checkJourney } from "./flow/check-journey.js";
 import { loadConfig } from "./flow/load-config.js";
 import { runJourney } from "./flow/run-journey.js";
 import { writeReport } from "./flow/write-report.js";
-import { logProgress } from "./utils/logger.js";
+import { logProgress, logProgressToStderr } from "./utils/logger.js";
 import { parseViewport } from "./utils/viewport.js";
 
 const USAGE = `Usage: site-weight <journey.js|folder> [options]
@@ -113,7 +113,7 @@ async function main() {
   }
 
   // --check keeps stdout for its result: progress goes to stderr.
-  const progress = options.check ? (message) => console.error(`[journey] ${message}`) : logProgress;
+  const progress = options.check ? logProgressToStderr : logProgress;
   const { cfg, cfgPath } = await loadConfig(options.journeyPath);
   progress(`Loading config from ${cfgPath}`);
   progress(`Config loaded (name: ${cfg.name || "journey"}, steps: ${cfg.steps?.length || 0})`);

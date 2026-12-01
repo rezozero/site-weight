@@ -36,6 +36,7 @@ class CheckFailure extends Error {
 }
 
 const firstLine = (error) => String(error?.message || error).split("\n")[0];
+const isInterceptedClick = (error) => /intercepts pointer events/.test(error?.message || "");
 
 // A URL without its hash, which does not make another page.
 function pageKey(url) {
@@ -71,9 +72,10 @@ async function checkSteps({ cfg, page, stepTimeoutMs, onStep }) {
   const steps = cfg.steps || [];
   const results = [];
   const warnings = [];
-  // Page reached -> first step that navigated to it. The landing is left out:
-  // coming back to it ends many journeys.
+  // Page reached -> first step that navigated to it. The landing page is left
+  // out: coming back to it ends many journeys.
   const reachedBy = new Map();
+  let landingKey = null;
 
   for (let i = 0; i < steps.length; i += 1) {
     const step = steps[i];
@@ -110,8 +112,10 @@ async function checkSteps({ cfg, page, stepTimeoutMs, onStep }) {
     onStep?.(result);
     if (failure) break;
 
-    if (i > 0 && url !== urlBefore) {
-      const key = pageKey(url);
+    const key = pageKey(url);
+    if (i === 0) {
+      landingKey = key;
+    } else if (key !== pageKey(urlBefore) && key !== landingKey) {
       if (reachedBy.has(key)) {
         warnings.push({ type: "duplicate url", url, steps: [reachedBy.get(key), i] });
       } else {
@@ -168,7 +172,7 @@ async function gotoOrFail(page, url, urlBefore) {
 
 // Why `selector` could not be waited for or clicked.
 async function locatorFailure(page, selector, label, error) {
-  if (/intercepts pointer events/.test(error?.message || "")) {
+  if (isInterceptedClick(error)) {
     return new CheckFailure(CHECK_REASONS.clickIntercepted, label);
   }
   const locator = page.locator(selector);
@@ -219,7 +223,7 @@ async function followLink(page, step, urlBefore) {
     await locator.scrollIntoViewIfNeeded({ timeout: LINK_CLICK_TIMEOUT_MS });
     await locator.click({ timeout: LINK_CLICK_TIMEOUT_MS });
   } catch (error) {
-    if (/intercepts pointer events/.test(error?.message || "")) {
+    if (isInterceptedClick(error)) {
       throw new CheckFailure(CHECK_REASONS.clickIntercepted, label);
     }
     if (!(await locator.isVisible().catch(() => false))) {

@@ -512,14 +512,15 @@ async function checkFailureCase(failureCase, urls) {
 // case must exit with `status` and leave no run folder behind; `verify` gets
 // the CLI output, its stdout parsed as JSON with --json, and the site URL.
 const CHECK_PAGE = "/check/";
-const checkUrls = (...paths) => ({ baseUrl }) => ({
+const checkUrlsJourney = (...paths) => ({ baseUrl }) => ({
   name: "Smoke check urls",
   urls: paths.map((urlPath) => new URL(urlPath, baseUrl).toString()),
 });
-const checkSteps = (...steps) => ({ baseUrl }) => ({
+const checkStepsJourney = (...steps) => ({ baseUrl }) => ({
   name: "Smoke check steps",
   startUrl: new URL(CHECK_PAGE, baseUrl).toString(),
-  steps: [{ name: "Check page", action: "noop" }, ...steps],
+  // A step can be a function of the site URL, for a goto.
+  steps: [{ name: "Check page", action: "noop" }, ...steps.map((step) => (typeof step === "function" ? step(baseUrl) : step))],
 });
 
 // The single failed step of a --check --json result, after `okCount` passed ones.
@@ -564,24 +565,31 @@ const CHECK_CASES = [
   },
   {
     label: "--check menu journey that comes back to a page",
-    journey: checkSteps(
+    journey: checkStepsJourney(
       { name: "Open the menu", action: "click", selector: "#menu-toggle" },
       { name: "Page 2", action: "click", selector: "#menu a" },
       { name: "Home", action: "click", selector: "nav a[href='/']" },
-      { name: "Page 2 again", action: "click", selector: "nav a[href='/page-2/']" }
+      { name: "Page 2 again", action: "click", selector: "nav a[href='/page-2/']" },
+      (baseUrl) => ({ name: "Back to the landing page", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Home again", action: "click", selector: "main a[href='/']" },
+      (baseUrl) => ({ name: "Landing page again", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Anchor", action: "click", selector: "a[href='#top']" }
     ),
     cliArgs: ["--check", "--json"],
     status: 0,
+    // Coming back to the landing page and following an anchor do not warn.
     verify: ({ json, baseUrl }) => {
-      check(json.ok === true && json.steps.length === 5, `ok ${json.ok}, ${json.steps.length} steps`);
-      const page2 = new URL("/page-2/", baseUrl).toString();
-      const expected = [{ type: "duplicate url", url: page2, steps: [2, 4] }];
+      check(json.ok === true && json.steps.length === 9, `ok ${json.ok}, ${json.steps.length} steps`);
+      const expected = [
+        { type: "duplicate url", url: new URL("/page-2/", baseUrl).toString(), steps: [2, 4] },
+        { type: "duplicate url", url: new URL("/", baseUrl).toString(), steps: [3, 6] },
+      ];
       check(JSON.stringify(json.warnings) === JSON.stringify(expected), `warnings ${JSON.stringify(json.warnings)}`);
     },
   },
   {
     label: "--check link in a closed menu",
-    journey: checkSteps(
+    journey: checkStepsJourney(
       { name: "Page 2", action: "click", selector: "#menu a" },
       { name: "Never run", action: "noop" }
     ),
@@ -596,7 +604,7 @@ const CHECK_CASES = [
   },
   {
     label: "--check missing selector",
-    journey: checkSteps({ name: "Missing", action: "click", selector: "#missing" }),
+    journey: checkStepsJourney({ name: "Missing", action: "click", selector: "#missing" }),
     cliArgs: ["--check"],
     status: 1,
     verify: ({ output }) => {
@@ -612,14 +620,14 @@ const CHECK_CASES = [
     ["link that does not navigate", "/check/stay/", "no navigation", CHECK_PAGE],
   ].map(([name, target, reason, urlPath]) => ({
     label: `--check ${name}`,
-    journey: checkUrls(CHECK_PAGE, target),
+    journey: checkUrlsJourney(CHECK_PAGE, target),
     cliArgs: ["--check", "--json"],
     status: 1,
     verify: ({ json, baseUrl, label }) => checkFailedStep(json, { okCount: 1, reason, urlPath, stepCount: 2 }, baseUrl, label),
   })),
 ];
 
-async function checkCheckCase(checkCase, baseUrl) {
+async function runCheckCase(checkCase, baseUrl) {
   const { label } = checkCase;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "site-weight-smoke-"));
   const journeyPath = path.join(workDir, "journey.js");
@@ -739,7 +747,7 @@ async function main() {
       }
     }
     for (const checkCase of CHECK_CASES) {
-      if (!(await checkCheckCase(checkCase, baseUrl))) {
+      if (!(await runCheckCase(checkCase, baseUrl))) {
         failed = true;
       }
     }
