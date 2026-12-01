@@ -30,7 +30,13 @@ npx site-weight ./journey.js
 
 Always use the scoped name `@rezo-zero/site-weight` when the package is not installed: `npx site-weight` alone would look for an unrelated, unscoped `site-weight` package on npm.
 
-Playwright needs a Chromium build the first time: `npx playwright install chromium`.
+Playwright is a peer dependency (`>=1.50 <2`): site-weight runs with the Playwright your project already uses, so tools built on it share one Playwright and one Chromium download. npm 7 and later install a matching Playwright by themselves when the project has none, `npx` included. pnpm and Yarn do not install peer dependencies: add Playwright yourself.
+
+```bash
+pnpm add --save-dev @rezo-zero/site-weight playwright
+```
+
+Playwright needs a Chromium build the first time: `npx playwright install chromium`. To measure with another Chromium-based browser instead, see `--channel` and `--executable-path` below.
 
 To work on this repository, use pnpm:
 
@@ -57,9 +63,28 @@ npx @rezo-zero/site-weight ./example.com/
 | `--out <dir>` | Writes the run folders into `<dir>` instead of `<journey-folder>/reports/`. |
 | `--viewport <WxH>` | Browser viewport, e.g. `1920x1080`. Overrides the journey's `viewport`. |
 | `--headed` | Shows the browser window, to watch or debug a journey. |
+| `--channel <name>` | Measures with a browser installed on the machine, by its Playwright [channel](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge): `chrome`, `chrome-beta`, `msedge`… |
+| `--executable-path <path>` | Measures with the given Chromium-based browser binary. |
 | `-h`, `--help` | Prints the usage. |
 
 The default viewport is 1920×1080, the window size EcoIndex measures with. With another viewport, the scores are no longer comparable with EcoIndex results.
+
+### Browser
+
+By default, the journey runs in the Chromium build bundled with Playwright. `--channel` and `--executable-path` launch another Chromium-based browser; they exclude each other, and giving both is a usage error. A wrapper that cannot change the command line can set them through the environment instead:
+
+| Variable | Same as |
+| --- | --- |
+| `SITE_WEIGHT_CHANNEL` | `--channel` |
+| `SITE_WEIGHT_EXECUTABLE_PATH` | `--executable-path` |
+
+When either option is on the command line, both variables are ignored. Setting both variables is a usage error too.
+
+```bash
+SITE_WEIGHT_CHANNEL=chrome npx @rezo-zero/site-weight ./journey.js
+```
+
+Each run records the browser it used (see [Output](#output)).
 
 ## Journey Config (journey.js)
 
@@ -203,7 +228,24 @@ export default {
 
 ## Output
 
-Each run writes its reports to its own folder, `<journey-folder>/reports/<runId>/`, or `<dir>/<runId>/` with `--out <dir>`. The run id is the local date and time of the run followed by the journey `name` as a slug, e.g. `2026-11-18_15-17-32_example-journey`: run folders sort chronologically. Two runs started in the same second get a `-2`, `-3`… suffix. Add `reports/` to your `.gitignore`. `request_count` counts the requests started during a step, except `data:`, `blob:`, `about:` and WebSocket (`ws:`, `wss:`) URLs; a request started between two steps counts in the next one. `window_duration_ms` reports the length of the step window. Each row also includes `page_url`, the current page URL after the step finishes. Sizes are in kB of 1000 bytes, the unit of EcoIndex, and EcoIndex scores are whole numbers, rounded as EcoIndex does before grading them. The last two columns, `ecoindex_ges_gco2e` (`GES (gCO2e)`) and `ecoindex_water_cl` (`eau (cl)`), give the greenhouse gas emissions and the water consumption of the page view, derived from its EcoIndex score with the EcoIndex formulas (`2 + 2 × (50 − score) / 100` gCO2e, `3 + 3 × (50 − score) / 100` cl): they are not measured. Three files are produced: `<runId>.csv` (human-friendly), `technical_<runId>.csv` (full technical report) and `requests_<runId>.json` (every request observed, per step).
+Each run writes its reports to its own folder, `<journey-folder>/reports/<runId>/`, or `<dir>/<runId>/` with `--out <dir>`. The run id is the local date and time of the run followed by the journey `name` as a slug, e.g. `2026-11-18_15-17-32_example-journey`: run folders sort chronologically. Two runs started in the same second get a `-2`, `-3`… suffix. Add `reports/` to your `.gitignore`. `request_count` counts the requests started during a step, except `data:`, `blob:`, `about:` and WebSocket (`ws:`, `wss:`) URLs; a request started between two steps counts in the next one. `window_duration_ms` reports the length of the step window. Each row also includes `page_url`, the current page URL after the step finishes. Sizes are in kB of 1000 bytes, the unit of EcoIndex, and EcoIndex scores are whole numbers, rounded as EcoIndex does before grading them. The last two columns, `ecoindex_ges_gco2e` (`GES (gCO2e)`) and `ecoindex_water_cl` (`eau (cl)`), give the greenhouse gas emissions and the water consumption of the page view, derived from its EcoIndex score with the EcoIndex formulas (`2 + 2 × (50 − score) / 100` gCO2e, `3 + 3 × (50 − score) / 100` cl): they are not measured. Four files are produced: `<runId>.csv` (human-friendly), `technical_<runId>.csv` (full technical report), `requests_<runId>.json` (every request observed, per step) and `versions_<runId>.json` (what produced the run).
+
+`versions_<runId>.json` tells two runs apart when the tooling changed between them. `requests_<runId>.json` holds the same object under `versions`:
+
+```json
+{
+  "site_weight": "3.0.0",
+  "playwright": "1.60.0",
+  "browser": {
+    "name": "chromium",
+    "version": "145.0.7632.6",
+    "channel": null,
+    "executable_path": null
+  }
+}
+```
+
+`playwright` is the version actually loaded, `browser.version` the one the launched browser reports. `channel` and `executable_path` are the `--channel` or `--executable-path` value, `null` with the bundled Chromium.
 
 ### Journey EcoIndex
 
@@ -240,7 +282,7 @@ Pull requests are welcome. The repository follows [git flow](https://danielkumme
 - branch from `develop` and open the pull request against `develop`;
 - write commit messages and the PR title as [Conventional Commits](https://www.conventionalcommits.org/), in English: PRs are squash-merged, and [git-cliff](https://git-cliff.org/) builds `CHANGELOG.md` from those titles;
 - keep one logical change per pull request;
-- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of two journeys, then checks how the CLI handles an invalid config, an unreachable site, a failed action and a step timeout, and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
+- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of two journeys, then checks how the CLI handles conflicting browser options, an invalid config, an unreachable site, a failed action and a step timeout, and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
 
 ## License
 

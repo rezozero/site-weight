@@ -7,6 +7,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,15 @@ const { values: args } = parseArgs({
 const CLI_PATH = path.resolve(args.cli);
 const KEEP_REPORTS = args.keep;
 
+// Playwright as the CLI resolves it: the repository's own copy, or the one
+// installed next to a packed tarball with --cli.
+const requireFromCli = createRequire(CLI_PATH);
+const PLAYWRIGHT_VERSION = requireFromCli("playwright/package.json").version;
+const BUNDLED_CHROMIUM_PATH = requireFromCli("playwright").chromium.executablePath();
+const SITE_WEIGHT_VERSION = JSON.parse(
+  fs.readFileSync(path.join(path.dirname(CLI_PATH), "..", "package.json"), "utf-8")
+).version;
+
 const CONTENT_TYPES = {
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
@@ -37,22 +47,28 @@ const JOURNEYS = [
     file: "journey.steps.js",
     runSlug: "smoke-steps",
     cliArgs: ["--viewport", "1920x1080"],
+    env: {},
     useOutOption: true,
     cumulative: false,
     // The third step stays on page 2: three page views over four steps.
     expectedPaths: ["/", "/page-2/", "/page-2/", "/"],
     expectedViewport: { width: 1920, height: 1080 },
+    // Playwright's bundled Chromium, the default.
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
   },
   {
     file: "journey.urls.js",
     runSlug: "smoke-urls",
     cliArgs: [],
+    // The bundled Chromium again, but given by its path through the environment.
+    env: { SITE_WEIGHT_EXECUTABLE_PATH: BUNDLED_CHROMIUM_PATH },
     useOutOption: false,
     // mode: "cumulative": each step counts the requests since the start.
     cumulative: true,
     expectedPaths: ["/", "/page-2/"],
     // Set by the journey's own "viewport" key. No "scroll" key: scrolls by default.
     expectedViewport: { width: 1024, height: 768 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: BUNDLED_CHROMIUM_PATH },
   },
 ];
 
@@ -69,6 +85,17 @@ function checkFootprint(ges, water, score, label) {
     Number(ges) === expected.ges && Number(water) === expected.water,
     `${label}: GES / water "${ges}" / "${water}", expected ${expected.ges} / ${expected.water} for EcoIndex ${score}`
   );
+}
+
+// The versions that produced a run, and the browser it was asked for.
+function checkVersions(versions, expectedBrowser, label) {
+  check(versions.site_weight === SITE_WEIGHT_VERSION, `${label}: site_weight "${versions.site_weight}", expected ${SITE_WEIGHT_VERSION}`);
+  check(versions.playwright === PLAYWRIGHT_VERSION, `${label}: playwright "${versions.playwright}", expected ${PLAYWRIGHT_VERSION}`);
+  const { browser = {} } = versions;
+  check(/^\d+(\.\d+)+$/.test(browser.version), `${label}: browser version "${browser.version}"`);
+  for (const [key, value] of Object.entries(expectedBrowser)) {
+    check(browser[key] === value, `${label}: browser ${key} ${JSON.stringify(browser[key])}, expected ${JSON.stringify(value)}`);
+  }
 }
 
 // EcoIndex DOM count of ci/site/index.html: its elements plus the two of the
@@ -165,8 +192,9 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
   const humanCsv = `${runId}.csv`;
   const technicalCsv = `technical_${runId}.csv`;
   const requestsJson = `requests_${runId}.json`;
+  const versionsJson = `versions_${runId}.json`;
   check(
-    [humanCsv, technicalCsv, requestsJson].every((name) => files.includes(name)),
+    [humanCsv, technicalCsv, requestsJson, versionsJson].every((name) => files.includes(name)),
     `${label}: missing report files (${files.join(", ")})`
   );
 
@@ -269,6 +297,13 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
     details.steps[0].requests.some((request) => request.url.endsWith(LAZY_IMAGE_QUERY)),
     `${label}: the lazy image at the bottom of the home page was not loaded by the scroll`
   );
+
+  const versions = JSON.parse(fs.readFileSync(path.join(reportDir, versionsJson), "utf-8"));
+  checkVersions(versions, journey.expectedBrowser, label);
+  check(
+    JSON.stringify(details.versions) === JSON.stringify(versions),
+    `${label}: requests JSON versions ${JSON.stringify(details.versions)} differ from ${versionsJson}`
+  );
   return reportDir;
 }
 
@@ -348,9 +383,33 @@ function checkTimeoutReports(reportDir, runId, baseUrl, label) {
 
 // Journeys the CLI must reject or stop, all with exit code 1. Each journey is
 // built from `urls`: `baseUrl`, the local site, and `closedUrl`, a local port
-// nothing listens on. Without `checkReports`, the run must leave no run folder
-// behind.
+// nothing listens on. `cliArgs` and `env` are added to the command. Without
+// `checkReports`, the run must leave no run folder behind.
+const MISSING_BROWSER_PATH = path.join(os.tmpdir(), "site-weight-smoke-no-such-browser");
+const NOOP_JOURNEY = ({ baseUrl }) => ({ name: "Smoke browser", startUrl: baseUrl, steps: [{ action: "noop" }] });
+
 const FAILURE_CASES = [
+  {
+    label: "--channel with --executable-path",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--channel", "chrome", "--executable-path", MISSING_BROWSER_PATH],
+    output: /--channel and --executable-path exclude each other/,
+  },
+  {
+    label: "SITE_WEIGHT_CHANNEL with SITE_WEIGHT_EXECUTABLE_PATH",
+    journey: NOOP_JOURNEY,
+    env: { SITE_WEIGHT_CHANNEL: "chrome", SITE_WEIGHT_EXECUTABLE_PATH: MISSING_BROWSER_PATH },
+    output: /SITE_WEIGHT_CHANNEL and SITE_WEIGHT_EXECUTABLE_PATH exclude each other/,
+  },
+  {
+    // The CLI option replaces both variables: no usage error, Playwright
+    // launches the given (missing) binary and fails.
+    label: "--executable-path over SITE_WEIGHT_CHANNEL",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--executable-path", MISSING_BROWSER_PATH],
+    env: { SITE_WEIGHT_CHANNEL: "chrome" },
+    output: new RegExp(MISSING_BROWSER_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+  },
   {
     label: "invalid startUrl",
     journey: () => ({ name: "Smoke bad start", startUrl: "example.com", steps: [{ action: "noop" }] }),
@@ -397,7 +456,7 @@ async function checkFailureCase(failureCase, urls) {
     `export default ${JSON.stringify(failureCase.journey(urls), null, 2)};\n`
   );
   try {
-    const run = await runCli([workDir], process.env);
+    const run = await runCli([workDir, ...(failureCase.cliArgs || [])], { ...process.env, ...failureCase.env });
     check(run.status === 1, `${label}: CLI exited with ${run.status}, expected 1\n${run.output}`);
     check(failureCase.output.test(run.output), `${label}: output does not match ${failureCase.output}\n${run.output}`);
     const reportsRoot = path.join(workDir, "reports");
@@ -472,7 +531,11 @@ async function main() {
       fs.copyFileSync(path.join(CI_DIR, journey.file), path.join(workDir, "journey.js"));
       const outDir = path.join(workDir, "out");
       const outArgs = journey.useOutOption ? ["--out", outDir] : [];
-      const run = await runCli([workDir, ...journey.cliArgs, ...outArgs], { ...process.env, SITE_WEIGHT_SMOKE_URL: baseUrl });
+      const run = await runCli([workDir, ...journey.cliArgs, ...outArgs], {
+        ...process.env,
+        ...journey.env,
+        SITE_WEIGHT_SMOKE_URL: baseUrl,
+      });
 
       try {
         check(run.status === 0, `${label}: CLI exited with ${run.status}\n${run.output}`);

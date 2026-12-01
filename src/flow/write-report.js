@@ -23,7 +23,7 @@ function average(sum, count) {
 
 // Each result holds the decompressed size of its own step. The reports show it
 // as the step size ("delta") and as a running total over the journey.
-export function writeReport({ report, outDir, runId, requestDetails }) {
+export function writeReport({ report, outDir, runId, requestDetails, versions }) {
   const technicalCsvLines = [TECHNICAL_HEADER];
   const humanCsvLines = [HUMAN_HEADER];
 
@@ -157,5 +157,8 @@ export function writeReport({ report, outDir, runId, requestDetails }) {
     fs.writeFileSync(requestsPath, JSON.stringify(requestDetails, null, 2), "utf-8");
   }
 
-  return { csvPath, technicalCsvPath, requestsPath };
+  const versionsPath = path.join(outDir, `versions_${runId}.json`);
+  fs.writeFileSync(versionsPath, JSON.stringify(versions, null, 2), "utf-8");
+
+  return { csvPath, technicalCsvPath, requestsPath, versionsPath };
 }

@@ -7,6 +7,7 @@ import { computeEcoindex, computeJourneyEcoindex } from "../utils/ecoindex.js";
 import { createRunFolder } from "../utils/run-folder.js";
 import { sleep } from "../utils/time.js";
 import { normalizeTrailingSlash } from "../utils/url.js";
+import { collectVersions } from "../utils/versions.js";
 import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
 import {
   autoScrollIfEnabled,
@@ -55,19 +56,24 @@ function withTimeout(promise, ms, message) {
 // requests that start after the network went idle (hydration, lazy widgets).
 const DEFAULT_SETTLE_PAUSE_MS = 1000;
 
-// `outRoot`, `viewport` and `headed` come from the CLI; `viewport` overrides the journey's.
+// `outRoot`, `viewport`, `headed`, `channel` and `executablePath` come from the
+// CLI; `viewport` overrides the journey's. Without `channel` or
+// `executablePath`, the browser is Playwright's bundled Chromium.
 // Each run gets its own folder in `outRoot`, `<journey-folder>/reports/` by default.
-export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = false }) {
+export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = false, channel, executablePath }) {
   const stepTimeoutMs = Number(cfg.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS);
   if (!Number.isFinite(stepTimeoutMs) || stepTimeoutMs <= 0) {
     throw new Error("Invalid config: stepTimeoutMs must be a positive number of milliseconds.");
   }
 
-  const browser = await chromium.launch({ headless: !headed });
+  const browser = await chromium.launch({ headless: !headed, channel, executablePath });
   try {
+    const versions = collectVersions(browser, { channel, executablePath });
+    logProgress(`Browser ${versions.browser.name} ${versions.browser.version}, Playwright ${versions.playwright}`);
     return await runJourneyInBrowser({
       cfg,
       browser,
+      versions,
       stepTimeoutMs,
       outRoot: outRoot ?? path.join(path.dirname(cfgPath), "reports"),
       viewport: viewport ?? cfg.viewport ?? DEFAULT_VIEWPORT,
@@ -78,7 +84,7 @@ export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = fal
   }
 }
 
-async function runJourneyInBrowser({ cfg, browser, stepTimeoutMs, outRoot, viewport }) {
+async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outRoot, viewport }) {
   const startedAt = new Date();
 
   logProgress(`Viewport ${viewport.width}x${viewport.height}`);
@@ -363,6 +369,7 @@ async function runJourneyInBrowser({ cfg, browser, stepTimeoutMs, outRoot, viewp
     runId,
     generatedAt: new Date().toISOString(),
     viewport: { width: viewport.width, height: viewport.height },
+    versions,
     steps: [],
   };
   const report = {
@@ -422,6 +429,7 @@ async function runJourneyInBrowser({ cfg, browser, stepTimeoutMs, outRoot, viewp
     outDir,
     runId,
     requestDetails,
+    versions,
     incomplete,
   };
 }
