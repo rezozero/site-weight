@@ -2,6 +2,16 @@
 
 All notable changes to site-weight will be documented in this file.
 
+## [3.0.0](https://github.com/rezozero/site-weight/compare/2.1.0...3.0.0) - 2026-12-01
+
+### ⚠ Breaking changes
+
+- Let callers choose the Playwright version and the browser, and record versions in reports ([#18](https://github.com/rezozero/site-weight/issues/18))
+
+### Features
+
+-  [**breaking**]let callers choose the Playwright version and the browser, and record versions in reports ([#18](https://github.com/rezozero/site-weight/issues/18)) - ([74b2b6c](https://github.com/rezozero/site-weight/commit/74b2b6ccc4a4678ff9bc9d4da00efd80364bbb6a))
+
 ## [2.1.0](https://github.com/rezozero/site-weight/compare/2.0.0...2.1.0) - 2026-11-23
 
 ### Features
