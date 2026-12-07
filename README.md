@@ -230,13 +230,13 @@ export default {
 
 ## Checking a journey
 
-A measured run goes on after a step it cannot perform, and the reports only show it afterwards. `--check` performs the journey first, to validate it, in a few seconds:
+A measured run goes on after a step it cannot perform, and the reports only show it afterwards. `--check` performs the journey first, to validate it: a valid journey checks in seconds, and a step that fails takes up to the wait of its action, 15 s for a selector.
 
 ```bash
 npx @rezo-zero/site-weight ./journey.js --check
 ```
 
-It uses the browser and the viewport of a measured run (`--viewport`, `--channel`, `--executable-path` and `--headed` apply; `--headed` shows where it fails) and performs each step's actions with the same waits, but captures no request, makes no settle pause, does not scroll and writes no report: `--out` is a usage error. After each step, it waits for the network to go idle, 5 s at most. `stepTimeoutMs` still bounds each step.
+It uses the browser and the viewport of a measured run (`--viewport`, `--channel`, `--executable-path` and `--headed` apply; `--headed` shows where it fails) and performs each step's actions with the same waits, but captures no request, makes no settle pause, does not scroll and writes no report: `--out` is a usage error. After each step, the landing on `startUrl` included, it waits for the network to go idle, 5 s at most. `stepTimeoutMs` still bounds each step.
 
 It stops at the first step that fails, and prints one line per step, then a summary:
 
@@ -261,9 +261,9 @@ A step fails for one of these reasons:
 | `action failed` | Any other error: unknown `action`, page that does not load, `waitForSelector` with `state: "hidden"` or `"detached"` that times out. |
 | `timeout` | The step took more than `stepTimeoutMs`. |
 
-Steps do not declare the page they expect: each line shows the URL reached, to compare with the one the next step needs. `--check` also warns when a step that changed the URL reaches a page an earlier step already reached (the `#hash` aside; coming back to the landing page does not count): a selector may match another link than intended. A warning does not fail the check.
+Steps do not declare the page they expect: each line shows the URL reached, to compare with the one the next step needs. `--check` also warns when a step that changed the URL reaches a page an earlier step already reached (the `#hash` and a trailing slash aside; coming back to the landing page does not count): a selector may match another link than intended. A warning does not fail the check.
 
-`--check --json` prints the result as a single JSON object on stdout; the progress lines go to stderr:
+`--check --json` prints the result as a single JSON object on stdout; the progress lines go to stderr. An error before the first step (invalid journey, browser that does not launch) prints no JSON: the message goes to stderr and the CLI exits with code 1.
 
 ```json
 {

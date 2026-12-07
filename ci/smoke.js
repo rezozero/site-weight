@@ -612,6 +612,34 @@ const CHECK_CASES = [
       check(/^Check failed at step 1: selector not found$/m.test(output), `no failed summary\n${output}`);
     },
   },
+  {
+    label: "--check unknown action",
+    journey: checkStepsJourney({ name: "Hover", action: "hover", selector: "#menu-toggle" }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "action failed", urlPath: CHECK_PAGE, stepCount: 2 },
+      baseUrl,
+      label
+    ),
+  },
+  {
+    label: "--check step over stepTimeoutMs",
+    // The selector wait (15 s) outlasts stepTimeoutMs: the step times out first.
+    journey: ({ baseUrl }) => ({
+      ...checkStepsJourney({ name: "Slow", action: "waitForSelector", selector: "#missing" })({ baseUrl }),
+      stepTimeoutMs: 2000,
+    }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "timeout", urlPath: CHECK_PAGE, stepCount: 2 },
+      baseUrl,
+      label
+    ),
+  },
   ...[
     ["link in a closed menu (urls)", "/page-2/", "element not visible", CHECK_PAGE],
     ["covered link", "/check/covered/", "click intercepted", CHECK_PAGE],

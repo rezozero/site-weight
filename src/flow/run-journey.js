@@ -5,7 +5,14 @@ import { chromium } from "playwright";
 import { logProgress, warnProgress } from "../utils/logger.js";
 import { computeEcoindex, computeJourneyEcoindex } from "../utils/ecoindex.js";
 import { createRunFolder } from "../utils/run-folder.js";
-import { sleep, StepTimeoutError, withTimeout } from "../utils/time.js";
+import {
+  LINK_CLICK_TIMEOUT_MS,
+  NAVIGATION_TIMEOUT_MS,
+  SELECTOR_TIMEOUT_MS,
+  sleep,
+  StepTimeoutError,
+  withTimeout,
+} from "../utils/time.js";
 import { collectVersions } from "../utils/versions.js";
 import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
 import {
@@ -18,6 +25,7 @@ import {
   settle,
 } from "./collect-metrics.js";
 import { findLink, linkLocator } from "./find-link.js";
+import { resolveStepTimeoutMs } from "./load-config.js";
 
 // In "cumulative" mode, the transferred size and the request count of a step
 // (and the EcoIndex computed from them) cover the journey from its start.
@@ -36,17 +44,6 @@ function createModeAccumulator(mode) {
     if (mode !== "cumulative") return stepMetrics;
     return { ...stepMetrics, compressed_kb: compressedKb, request_count: requestCount };
   };
-}
-
-const DEFAULT_STEP_TIMEOUT_MS = 120000;
-
-// The journey's `stepTimeoutMs`, validated, or the default.
-export function resolveStepTimeoutMs(cfg) {
-  const stepTimeoutMs = Number(cfg.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS);
-  if (!Number.isFinite(stepTimeoutMs) || stepTimeoutMs <= 0) {
-    throw new Error("Invalid config: stepTimeoutMs must be a positive number of milliseconds.");
-  }
-  return stepTimeoutMs;
 }
 
 // Pause between the two settle passes of a step, before scrolling: covers late
@@ -110,10 +107,10 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
         const locator = linkLocator(page, linkMatch.href);
         try {
           await locator.scrollIntoViewIfNeeded();
-          await locator.click({ timeout: 10000 });
+          await locator.click({ timeout: LINK_CLICK_TIMEOUT_MS });
         } catch {
           try {
-            await locator.click({ force: true, timeout: 10000 });
+            await locator.click({ force: true, timeout: LINK_CLICK_TIMEOUT_MS });
           } catch {
             const currentUrl = page.url();
             warnProgress(
@@ -155,13 +152,13 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
     }
 
     if (stepAction.action === "click") {
-      await page.waitForSelector(stepAction.selector, { state: "visible", timeout: 15000 });
+      await page.waitForSelector(stepAction.selector, { state: "visible", timeout: SELECTOR_TIMEOUT_MS });
       await page.click(stepAction.selector);
       return { action: "click", linkMatch: "", navigationFallback: "", navigationTarget: "" };
     }
 
     if (stepAction.action === "waitForSelector") {
-      await page.waitForSelector(stepAction.selector, { state: stepAction.state || "visible", timeout: 15000 });
+      await page.waitForSelector(stepAction.selector, { state: stepAction.state || "visible", timeout: SELECTOR_TIMEOUT_MS });
       return { action: "waitForSelector", linkMatch: "", navigationFallback: "", navigationTarget: "" };
     }
 
@@ -260,7 +257,7 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
 
     let urlChanged = false;
     if (navigationTarget) {
-      await page.waitForURL(navigationTarget, { timeout: 5000 })
+      await page.waitForURL(navigationTarget, { timeout: NAVIGATION_TIMEOUT_MS })
         .then(() => {
           urlChanged = true;
         })

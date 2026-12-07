@@ -1,3 +1,9 @@
+// Waits of a measured run, which --check reuses so that a journey that passes
+// the check performs the same way when measured.
+export const SELECTOR_TIMEOUT_MS = 15000;
+export const LINK_CLICK_TIMEOUT_MS = 10000;
+export const NAVIGATION_TIMEOUT_MS = 5000;
+
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -1,17 +1,18 @@
 import { chromium } from "playwright";
 
-import { StepTimeoutError, withTimeout } from "../utils/time.js";
+import {
+  LINK_CLICK_TIMEOUT_MS,
+  NAVIGATION_TIMEOUT_MS,
+  SELECTOR_TIMEOUT_MS,
+  StepTimeoutError,
+  withTimeout,
+} from "../utils/time.js";
 import { normalizeTrailingSlash } from "../utils/url.js";
 import { collectVersions } from "../utils/versions.js";
 import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
 import { findLink, linkLocator } from "./find-link.js";
-import { resolveStepTimeoutMs } from "./run-journey.js";
+import { resolveStepTimeoutMs } from "./load-config.js";
 
-// Same waits as a measured run (see run-journey.js), so that a journey that
-// passes the check performs the same way when measured.
-const SELECTOR_TIMEOUT_MS = 15000;
-const LINK_CLICK_TIMEOUT_MS = 10000;
-const NAVIGATION_TIMEOUT_MS = 5000;
 // No settle pause and no scroll: only lets the page finish what the step started.
 const IDLE_TIMEOUT_MS = 5000;
 
@@ -38,11 +39,16 @@ class CheckFailure extends Error {
 const firstLine = (error) => String(error?.message || error).split("\n")[0];
 const isInterceptedClick = (error) => /intercepts pointer events/.test(error?.message || "");
 
-// A URL without its hash, which does not make another page.
+// A URL without its hash and its trailing slash, which do not make another page.
 function pageKey(url) {
   const parsed = new URL(url);
   parsed.hash = "";
-  return parsed.href;
+  return normalizeTrailingSlash(parsed.href);
+}
+
+// Lets the page finish what the step started, as a measured run settles it.
+function waitForIdle(page) {
+  return page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT_MS }).catch(() => {});
 }
 
 // Performs `cfg`'s journey in the browser and viewport of a measured run, to
@@ -85,7 +91,7 @@ async function checkSteps({ cfg, page, stepTimeoutMs, onStep }) {
     try {
       await withTimeout(
         // Step 0 is the landing on startUrl: its own actions are never run.
-        i === 0 ? gotoOrFail(page, cfg.startUrl, urlBefore) : performStep(page, step),
+        i === 0 ? land(page, cfg.startUrl, urlBefore) : performStep(page, step),
         stepTimeoutMs,
         `step ${i} took more than ${stepTimeoutMs} ms`
       );
@@ -138,7 +144,14 @@ async function performStep(page, step) {
   for (const action of actions) {
     await performAction(page, action);
   }
-  await page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT_MS }).catch(() => {});
+  await waitForIdle(page);
+}
+
+// Step 0: a measured run settles the landing page before the next step, so
+// that a menu button has its script before it is clicked.
+async function land(page, startUrl, urlBefore) {
+  await gotoOrFail(page, startUrl, urlBefore);
+  await waitForIdle(page);
 }
 
 async function performAction(page, action) {
@@ -190,7 +203,8 @@ async function clickSelector(page, selector) {
   const label = `click ${selector}`;
   try {
     await page.waitForSelector(selector, { state: "visible", timeout: SELECTOR_TIMEOUT_MS });
-    await page.click(selector, { timeout: SELECTOR_TIMEOUT_MS });
+    // No timeout of its own, as in a measured run: Playwright's default.
+    await page.click(selector);
   } catch (error) {
     throw await locatorFailure(page, selector, label, error);
   }
@@ -232,9 +246,9 @@ async function followLink(page, step, urlBefore) {
     throw new CheckFailure(CHECK_REASONS.fallbackNeeded, `${label}: ${firstLine(error)}`);
   }
 
-  const targetKey = normalizeTrailingSlash(pageKey(target));
+  const targetKey = pageKey(target);
   const reached = await page
-    .waitForURL((url) => normalizeTrailingSlash(pageKey(url.href)) === targetKey, { timeout: NAVIGATION_TIMEOUT_MS })
+    .waitForURL((url) => pageKey(url.href) === targetKey, { timeout: NAVIGATION_TIMEOUT_MS })
     .then(() => true, () => false);
   if (reached) return;
   if (page.url() === urlBefore) {
