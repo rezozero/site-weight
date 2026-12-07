@@ -64,12 +64,35 @@ npx @rezo-zero/site-weight ./example.com/
 | `--check` | Validates the journey without measuring it: see [Checking a journey](#checking-a-journey). |
 | `--json` | With `--check`, prints the result as JSON on stdout. |
 | `--viewport <WxH>` | Browser viewport, e.g. `1920x1080`. Overrides the journey's `viewport`. |
+| `--device-scale-factor <n>` | Device pixel ratio, e.g. `1.75`. Overrides the journey's `deviceScaleFactor`. |
+| `--user-agent <ua>` | User agent the browser sends. Overrides the journey's `userAgent`. |
+| `--mobile` | Emulates a mobile device with a touch screen: sets `isMobile` and `hasTouch`. |
 | `--headed` | Shows the browser window, to watch or debug a journey. |
 | `--channel <name>` | Measures with a browser installed on the machine, by its Playwright [channel](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge): `chrome`, `chrome-beta`, `msedge`… |
 | `--executable-path <path>` | Measures with the given Chromium-based browser binary: a file path, relative to the current folder or absolute, not a command looked up in the `PATH`. |
 | `-h`, `--help` | Prints the usage. |
 
 The default viewport is 1920×1080, the window size EcoIndex measures with. With another viewport, the scores are no longer comparable with EcoIndex results.
+
+### Mobile emulation
+
+A phone is more than a window size. Four journey keys, or their CLI options, emulate one:
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `deviceScaleFactor` | `1` | Device pixel ratio: a page may load other image sizes (`srcset`, `image-set()`). `--device-scale-factor` overrides it. |
+| `userAgent` | the browser's | User agent sent with every request and read by scripts: a server may send other markup or files to a mobile user agent. `--user-agent` overrides it. |
+| `isMobile` | `false` | Applies the page's meta viewport, as a mobile browser does: a page without one is laid out 980 px wide. `--mobile` sets it. |
+| `hasTouch` | `false` | Touch screen: `(pointer: coarse)` and `(hover: none)` media queries match. `--mobile` sets it. |
+
+Without them, the browser is a desktop one, as EcoIndex measures with. To measure as Lighthouse's mobile emulation does (a Moto G Power):
+
+```bash
+npx @rezo-zero/site-weight ./journey.js --viewport 412x823 --device-scale-factor 1.75 --mobile \
+  --user-agent "<Lighthouse's mobile user agent>"
+```
+
+Lighthouse's mobile user agent changes with its versions: copy it from `lighthouse/core/config/constants.js` for the version to match. A link may sit behind a closed menu button on a phone: run `--check` with the same options first (see [Checking a journey](#checking-a-journey)). EcoIndex has no mobile measurement: a score measured with mobile emulation is not comparable with an EcoIndex result.
 
 ### Browser
 
@@ -111,6 +134,7 @@ Each step runs its action(s), then settles: a first settle pass, a pause, the sc
 | `scroll.maxMs` | `30000` | Maximum scroll time. Scrolling stops earlier at the bottom of the page or element; when the time runs out first, a warning says the content further down may not be counted. |
 | `scroll.backToTop` | `false` | Scrolls back to the top once done. |
 | `viewport` | `{ width: 1920, height: 1080 }` | Browser viewport. `--viewport` overrides it. |
+| `deviceScaleFactor`, `userAgent`, `isMobile`, `hasTouch` | desktop | Mobile emulation: see [Mobile emulation](#mobile-emulation). |
 
 ### Actions
 
@@ -236,7 +260,7 @@ A measured run goes on after a step it cannot perform, and the reports only show
 npx @rezo-zero/site-weight ./journey.js --check
 ```
 
-It uses the browser and the viewport of a measured run (`--viewport`, `--channel`, `--executable-path` and `--headed` apply; `--headed` shows where it fails) and performs each step's actions with the same waits, but captures no request, makes no settle pause, does not scroll and writes no report: `--out` is a usage error. After each step, the landing on `startUrl` included, it waits for the network to go idle, 5 s at most. `stepTimeoutMs` still bounds each step.
+It uses the browser, the viewport and the mobile emulation of a measured run (`--viewport`, the emulation options, `--channel`, `--executable-path` and `--headed` apply; `--headed` shows where it fails) and performs each step's actions with the same waits, but captures no request, makes no settle pause, does not scroll and writes no report: `--out` is a usage error. After each step, the landing on `startUrl` included, it waits for the network to go idle, 5 s at most. `stepTimeoutMs` still bounds each step.
 
 It stops at the first step that fails, and prints one line per step, then a summary:
 
@@ -253,7 +277,7 @@ A step fails for one of these reasons:
 | Reason | When |
 | --- | --- |
 | `selector not found` | No element matches the selector of a `click` or a `waitForSelector`. |
-| `element not visible` | The element exists but is not visible at the journey's viewport: inside a closed menu, a collapsed accordion… For a URL step, the matching link is hidden. |
+| `element not visible` | The element exists but is not visible at the journey's viewport and emulation: inside a closed menu, a collapsed accordion… For a URL step, the matching link is hidden. |
 | `click intercepted` | Another element covers the element to click. |
 | `no navigation` | A URL step or a `goto` leaves the URL unchanged. A `click` may stay on the same URL: opening a menu is a valid step. |
 | `fallback needed` | A URL step has no matching link, or its click fails otherwise: a measured run would use a forced click or `window.location.href`. |
@@ -291,10 +315,19 @@ Steps do not declare the page they expect: each line shows the URL reached, to c
 - `steps[].url`: the URL after the step, or where it failed.
 - `steps[].reason`: one of the reasons above, `null` for a step that passed; `detail` names the action and the selector or link.
 - `warnings[]`: `{ "type": "duplicate url", "url": "…", "steps": [2, 4] }`, the first step that reached the URL and the one that reached it again.
+- `emulation`: only with a [mobile emulation](#mobile-emulation), as in `requests_<runId>.json` (see [Output](#output)).
 
 ## Output
 
 Each run writes its reports to its own folder, `<journey-folder>/reports/<runId>/`, or `<dir>/<runId>/` with `--out <dir>`. The run id is the local date and time of the run followed by the journey `name` as a slug, e.g. `2026-11-18_15-17-32_example-journey`: run folders sort chronologically. Two runs started in the same second get a `-2`, `-3`… suffix. Add `reports/` to your `.gitignore`. `request_count` counts the requests started during a step, except `data:`, `blob:`, `about:` and WebSocket (`ws:`, `wss:`) URLs; a request started between two steps counts in the next one. `window_duration_ms` reports the length of the step window. Each row also includes `page_url`, the current page URL after the step finishes. Sizes are in kB of 1000 bytes, the unit of EcoIndex, and EcoIndex scores are whole numbers, rounded as EcoIndex does before grading them. The last two columns, `ecoindex_ges_gco2e` (`GES (gCO2e)`) and `ecoindex_water_cl` (`eau (cl)`), give the greenhouse gas emissions and the water consumption of the page view, derived from its EcoIndex score with the EcoIndex formulas (`2 + 2 × (50 − score) / 100` gCO2e, `3 + 3 × (50 − score) / 100` cl): they are not measured. Four files are produced: `<runId>.csv` (human-friendly), `technical_<runId>.csv` (full technical report), `requests_<runId>.json` (every request observed, per step) and `versions_<runId>.json` (what produced the run).
+
+`requests_<runId>.json` records the `viewport` of the run and, only when one is set, its [mobile emulation](#mobile-emulation):
+
+```json
+"emulation": { "device_scale_factor": 1.75, "user_agent": "Mozilla/5.0 (Linux; Android …", "is_mobile": true, "has_touch": true }
+```
+
+`user_agent` is `null` when the browser sends its own.
 
 `versions_<runId>.json` tells two runs apart when the tooling changed between them. `requests_<runId>.json` holds the same object under `versions`:
 
@@ -348,7 +381,7 @@ Pull requests are welcome. The repository follows [git flow](https://danielkumme
 - branch from `develop` and open the pull request against `develop`;
 - write commit messages and the PR title as [Conventional Commits](https://www.conventionalcommits.org/), in English: PRs are squash-merged, and [git-cliff](https://git-cliff.org/) builds `CHANGELOG.md` from those titles;
 - keep one logical change per pull request;
-- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of two journeys, then checks how the CLI handles conflicting browser options, an invalid config, an unreachable site, a failed action and a step timeout, then `--check` on valid and broken journeys (from the `ci/site/check/` page), and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
+- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of three journeys, one of them with a mobile emulation, then checks how the CLI handles conflicting browser options, an invalid config, an unreachable site, a failed action and a step timeout, then `--check` on valid and broken journeys (from the `ci/site/check/` page), and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
 
 ## License
 

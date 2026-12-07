@@ -84,6 +84,42 @@ const JOURNEYS = [
     expectedViewport: { width: 1024, height: 768 },
     expectedBrowser: { name: "chromium", channel: null, executable_path: BUNDLED_CHROMIUM_PATH },
   },
+  {
+    // A phone set by the journey's own keys.
+    file: "journey.device.js",
+    runSlug: "smoke-device",
+    cliArgs: [],
+    env: {},
+    useOutOption: false,
+    cumulative: false,
+    expectedPaths: ["/", "/device/"],
+    expectedViewport: { width: 412, height: 823 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: {
+      device_scale_factor: 1.75,
+      user_agent: "site-weight smoke (journey)",
+      is_mobile: true,
+      has_touch: true,
+    },
+    // What the /device/ page reads from the browser: isMobile lays out a page
+    // without meta viewport 980 px wide, hasTouch makes the pointer coarse.
+    expectedDevice: { dpr: "1.75", coarse: "true", layout: "980", ua: "site-weight smoke (journey)" },
+  },
+  {
+    file: "journey.device.js",
+    label: "journey.device.js --device-scale-factor --user-agent",
+    runSlug: "smoke-device",
+    // The CLI options override the journey's keys; the others still apply.
+    cliArgs: ["--device-scale-factor", "3", "--user-agent", "site-weight smoke (cli)"],
+    env: {},
+    useOutOption: false,
+    cumulative: false,
+    expectedPaths: ["/", "/device/"],
+    expectedViewport: { width: 412, height: 823 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: { device_scale_factor: 3, user_agent: "site-weight smoke (cli)", is_mobile: true, has_touch: true },
+    expectedDevice: { dpr: "3", coarse: "true", layout: "980", ua: "site-weight smoke (cli)" },
+  },
 ];
 
 const HUMAN_COLUMNS = 13;
@@ -316,6 +352,14 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
     width === expected.width && height === expected.height,
     `${label}: viewport ${width}x${height}, expected ${expected.width}x${expected.height}`
   );
+  // Without emulation, the reports have no "emulation" key: they stay as they were.
+  check(
+    JSON.stringify(details.emulation) === JSON.stringify(journey.expectedEmulation),
+    `${label}: emulation ${JSON.stringify(details.emulation)}, expected ${JSON.stringify(journey.expectedEmulation)}`
+  );
+  if (journey.expectedDevice) {
+    checkDeviceProbe(details, journey.expectedDevice, label);
+  }
   check(
     details.steps[0].requests.some((request) => request.url.endsWith(LAZY_IMAGE_QUERY)),
     `${label}: the lazy image at the bottom of the home page was not loaded by the scroll`
@@ -328,6 +372,19 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
     `${label}: requests JSON versions ${JSON.stringify(details.versions)} differ from ${versionsJson}`
   );
   return reportDir;
+}
+
+// The device the /device/ page saw, from the URL of the image it requested.
+function checkDeviceProbe(details, expected, label) {
+  const probe = details.steps
+    .flatMap((step) => step.requests)
+    .map((request) => new URL(request.url))
+    .find((url) => url.pathname === "/logo.svg" && url.searchParams.has("device"));
+  check(probe, `${label}: the /device/ page requested no probe image`);
+  for (const [key, value] of Object.entries(expected)) {
+    const seen = probe.searchParams.get(key);
+    check(seen === value, `${label}: the /device/ page saw ${key} "${seen}", expected "${value}"`);
+  }
 }
 
 // The EcoIndex formula and the journey score, on fixed values.
@@ -444,6 +501,28 @@ const FAILURE_CASES = [
     journey: NOOP_JOURNEY,
     cliArgs: ["--check", "--out", "out"],
     output: /--check writes no report: --out does not apply/,
+  },
+  {
+    label: "invalid deviceScaleFactor",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), deviceScaleFactor: 0 }),
+    output: /deviceScaleFactor must be a positive number/,
+  },
+  {
+    label: "invalid isMobile",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), isMobile: "yes" }),
+    output: /isMobile must be true or false/,
+  },
+  {
+    label: "invalid --device-scale-factor",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--device-scale-factor", "0"],
+    output: /Invalid --device-scale-factor "0"/,
+  },
+  {
+    label: "empty --user-agent",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--user-agent", " "],
+    output: /Invalid --user-agent/,
   },
   {
     label: "invalid startUrl",
@@ -568,7 +647,39 @@ const CHECK_CASES = [
       check(JSON.stringify(urls) === JSON.stringify(expected), `urls ${urls.join(", ")}`);
       check(json.steps.every((step) => step.status === "ok" && step.reason === null), `a step did not pass`);
       check(json.warnings.length === 0, `warnings ${JSON.stringify(json.warnings)}`);
+      check(json.emulation === undefined, `emulation ${JSON.stringify(json.emulation)} without any emulation`);
     },
+  },
+  {
+    // The /device/ link is hidden on a touch screen only: visible on desktop.
+    label: "--check device page on desktop",
+    journey: checkUrlsJourney("/device/", "/page-2/"),
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    verify: ({ json }) => check(json.ok === true, `ok ${json.ok}`),
+  },
+  {
+    label: "--check --mobile link hidden on a touch screen",
+    journey: checkUrlsJourney("/device/", "/page-2/"),
+    cliArgs: ["--check", "--json", "--mobile"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => {
+      checkFailedStep(json, { okCount: 1, reason: "element not visible", urlPath: "/device/", stepCount: 2 }, baseUrl, label);
+      const expected = { device_scale_factor: 1, user_agent: null, is_mobile: true, has_touch: true };
+      check(JSON.stringify(json.emulation) === JSON.stringify(expected), `emulation ${JSON.stringify(json.emulation)}`);
+    },
+  },
+  {
+    label: "--check hasTouch journey key",
+    journey: ({ baseUrl }) => ({ ...checkUrlsJourney("/device/", "/page-2/")({ baseUrl }), hasTouch: true }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "element not visible", urlPath: "/device/", stepCount: 2 },
+      baseUrl,
+      label
+    ),
   },
   {
     label: "--check menu journey that comes back to a page",
