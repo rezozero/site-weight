@@ -66,14 +66,16 @@ export function describeEmulation(emulation) {
   return parts.join(", ");
 }
 
-// `emulation` as the reports record it; undefined for the default emulation,
-// which the reports leave out.
+// The `emulation` key of a report, to spread into it; empty for the default
+// emulation, which the reports leave out.
 export function emulationReport(emulation) {
-  if (isDefaultEmulation(emulation)) return undefined;
+  if (isDefaultEmulation(emulation)) return {};
   return {
-    device_scale_factor: emulation.deviceScaleFactor,
-    user_agent: emulation.userAgent,
-    is_mobile: emulation.isMobile,
-    has_touch: emulation.hasTouch,
+    emulation: {
+      device_scale_factor: emulation.deviceScaleFactor,
+      user_agent: emulation.userAgent,
+      is_mobile: emulation.isMobile,
+      has_touch: emulation.hasTouch,
+    },
   };
 }

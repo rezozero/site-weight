@@ -238,13 +238,12 @@ async function runJourneyInContext({ cfg, context, versions, stepTimeoutMs, outR
   // Created only now: a run that fails before this point leaves no empty folder.
   const { outDir, runId } = createRunFolder(outRoot, cfg.name, startedAt);
 
-  // Left out of a default run, whose reports stay as they were.
-  const emulationResult = emulationReport(emulation);
   const requestDetails = {
     runId,
     generatedAt: new Date().toISOString(),
     viewport: { width: viewport.width, height: viewport.height },
-    ...(emulationResult && { emulation: emulationResult }),
+    // Left out of a default run, whose reports stay as they were.
+    ...emulationReport(emulation),
     versions,
     steps: [],
   };

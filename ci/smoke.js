@@ -120,6 +120,20 @@ const JOURNEYS = [
     expectedEmulation: { device_scale_factor: 3, user_agent: "site-weight smoke (cli)", is_mobile: true, has_touch: true },
     expectedDevice: { dpr: "3", coarse: "true", layout: "980", ua: "site-weight smoke (cli)" },
   },
+  {
+    file: "journey.urls.js",
+    label: "journey.urls.js --mobile",
+    runSlug: "smoke-urls",
+    // --mobile on a journey without emulation keys: a measured run records it.
+    cliArgs: ["--mobile"],
+    env: {},
+    useOutOption: false,
+    cumulative: true,
+    expectedPaths: ["/", "/page-2/"],
+    expectedViewport: { width: 1024, height: 768 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: { device_scale_factor: 1, user_agent: null, is_mobile: true, has_touch: true },
+  },
 ];
 
 const HUMAN_COLUMNS = 13;
@@ -511,6 +525,16 @@ const FAILURE_CASES = [
     label: "invalid isMobile",
     journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), isMobile: "yes" }),
     output: /isMobile must be true or false/,
+  },
+  {
+    label: "invalid hasTouch",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), hasTouch: 1 }),
+    output: /hasTouch must be true or false/,
+  },
+  {
+    label: "invalid userAgent",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), userAgent: "" }),
+    output: /userAgent must be a non-empty string/,
   },
   {
     label: "invalid --device-scale-factor",

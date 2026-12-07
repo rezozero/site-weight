@@ -53,8 +53,7 @@ export async function checkJourney({ cfg, viewport, emulation, headed = false, c
     async ({ context, viewport: resolvedViewport, emulation: resolvedEmulation }) => {
       const page = await context.newPage();
       const result = await checkSteps({ cfg, page, stepTimeoutMs, onStep });
-      const emulationResult = emulationReport(resolvedEmulation);
-      return { ...result, viewport: resolvedViewport, ...(emulationResult && { emulation: emulationResult }) };
+      return { ...result, viewport: resolvedViewport, ...emulationReport(resolvedEmulation) };
     }
   );
 }

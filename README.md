@@ -92,7 +92,7 @@ npx @rezo-zero/site-weight ./journey.js --viewport 412x823 --device-scale-factor
   --user-agent "<Lighthouse's mobile user agent>"
 ```
 
-Lighthouse's mobile user agent changes with its versions: copy it from `lighthouse/core/config/constants.js` for the version to match. A link may sit behind a closed menu button on a phone: run `--check` with the same options first (see [Checking a journey](#checking-a-journey)). EcoIndex has no mobile measurement: a score measured with mobile emulation is not comparable with an EcoIndex result.
+Lighthouse's mobile user agent changes with its versions: copy it from `lighthouse/core/config/constants.js` for the version to match. The browser derives its client hints from `userAgent` and `isMobile` together: `Sec-CH-UA-Mobile: ?1` is sent only when both are set, and `Sec-CH-UA` keeps the name and version of the browser that runs the journey. `--mobile` cannot turn off a journey's `isMobile` or `hasTouch`: remove the key from the journey instead. A link may sit behind a closed menu button on a phone: run `--check` with the same options first (see [Checking a journey](#checking-a-journey)). EcoIndex has no mobile measurement: a score measured with mobile emulation is not comparable with an EcoIndex result.
 
 ### Browser
 
