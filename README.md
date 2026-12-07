@@ -61,6 +61,8 @@ npx @rezo-zero/site-weight ./example.com/
 | Option | Effect |
 | --- | --- |
 | `--out <dir>` | Writes the run folders into `<dir>` instead of `<journey-folder>/reports/`. |
+| `--check` | Validates the journey without measuring it: see [Checking a journey](#checking-a-journey). |
+| `--json` | With `--check`, prints the result as JSON on stdout. |
 | `--viewport <WxH>` | Browser viewport, e.g. `1920x1080`. Overrides the journey's `viewport`. |
 | `--headed` | Shows the browser window, to watch or debug a journey. |
 | `--channel <name>` | Measures with a browser installed on the machine, by its Playwright [channel](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge): `chrome`, `chrome-beta`, `msedge`… |
@@ -226,6 +228,70 @@ export default {
 };
 ```
 
+## Checking a journey
+
+A measured run goes on after a step it cannot perform, and the reports only show it afterwards. `--check` performs the journey first, to validate it: a valid journey checks in seconds, and a step that fails takes up to the wait of its action, 15 s for a selector.
+
+```bash
+npx @rezo-zero/site-weight ./journey.js --check
+```
+
+It uses the browser and the viewport of a measured run (`--viewport`, `--channel`, `--executable-path` and `--headed` apply; `--headed` shows where it fails) and performs each step's actions with the same waits, but captures no request, makes no settle pause, does not scroll and writes no report: `--out` is a usage error. After each step, the landing on `startUrl` included, it waits for the network to go idle, 5 s at most. `stepTimeoutMs` still bounds each step.
+
+It stops at the first step that fails, and prints one line per step, then a summary:
+
+```
+Step 0 ok "Home" https://www.example.com/
+Step 1 failed "Go to the programme" https://www.example.com/ - element not visible (click a[href*='programmation'])
+Check failed at step 1: element not visible
+```
+
+The CLI exits with code 0 when every step passes, 1 otherwise (as for any other error), so a wrapper can refuse to measure a broken journey.
+
+A step fails for one of these reasons:
+
+| Reason | When |
+| --- | --- |
+| `selector not found` | No element matches the selector of a `click` or a `waitForSelector`. |
+| `element not visible` | The element exists but is not visible at the journey's viewport: inside a closed menu, a collapsed accordion… For a URL step, the matching link is hidden. |
+| `click intercepted` | Another element covers the element to click. |
+| `no navigation` | A URL step or a `goto` leaves the URL unchanged. A `click` may stay on the same URL: opening a menu is a valid step. |
+| `fallback needed` | A URL step has no matching link, or its click fails otherwise: a measured run would use a forced click or `window.location.href`. |
+| `unexpected url` | The click of a URL step lands on another URL than the step's (redirect, script). |
+| `action failed` | Any other error: unknown `action`, page that does not load, `waitForSelector` with `state: "hidden"` or `"detached"` that times out. |
+| `timeout` | The step took more than `stepTimeoutMs`. |
+
+Steps do not declare the page they expect: each line shows the URL reached, to compare with the one the next step needs. `--check` also warns when a step that changed the URL reaches a page an earlier step already reached (the `#hash` and a trailing slash aside; coming back to the landing page does not count): a selector may match another link than intended. A warning does not fail the check.
+
+`--check --json` prints the result as a single JSON object on stdout; the progress lines go to stderr. An error before the first step (invalid journey, browser that does not launch) prints no JSON: the message goes to stderr and the CLI exits with code 1.
+
+```json
+{
+  "ok": false,
+  "name": "Example journey",
+  "step_count": 3,
+  "steps": [
+    { "index": 0, "name": "Home", "status": "ok", "url": "https://www.example.com/", "reason": null, "detail": null },
+    {
+      "index": 1,
+      "name": "Go to the programme",
+      "status": "failed",
+      "url": "https://www.example.com/",
+      "reason": "element not visible",
+      "detail": "click a[href*='programmation']"
+    }
+  ],
+  "warnings": [],
+  "viewport": { "width": 1920, "height": 1080 }
+}
+```
+
+- `ok`: `true` when every step passed.
+- `step_count`: the number of steps in the journey; `steps` stops at the failed one.
+- `steps[].url`: the URL after the step, or where it failed.
+- `steps[].reason`: one of the reasons above, `null` for a step that passed; `detail` names the action and the selector or link.
+- `warnings[]`: `{ "type": "duplicate url", "url": "…", "steps": [2, 4] }`, the first step that reached the URL and the one that reached it again.
+
 ## Output
 
 Each run writes its reports to its own folder, `<journey-folder>/reports/<runId>/`, or `<dir>/<runId>/` with `--out <dir>`. The run id is the local date and time of the run followed by the journey `name` as a slug, e.g. `2026-11-18_15-17-32_example-journey`: run folders sort chronologically. Two runs started in the same second get a `-2`, `-3`… suffix. Add `reports/` to your `.gitignore`. `request_count` counts the requests started during a step, except `data:`, `blob:`, `about:` and WebSocket (`ws:`, `wss:`) URLs; a request started between two steps counts in the next one. `window_duration_ms` reports the length of the step window. Each row also includes `page_url`, the current page URL after the step finishes. Sizes are in kB of 1000 bytes, the unit of EcoIndex, and EcoIndex scores are whole numbers, rounded as EcoIndex does before grading them. The last two columns, `ecoindex_ges_gco2e` (`GES (gCO2e)`) and `ecoindex_water_cl` (`eau (cl)`), give the greenhouse gas emissions and the water consumption of the page view, derived from its EcoIndex score with the EcoIndex formulas (`2 + 2 × (50 − score) / 100` gCO2e, `3 + 3 × (50 − score) / 100` cl): they are not measured. Four files are produced: `<runId>.csv` (human-friendly), `technical_<runId>.csv` (full technical report), `requests_<runId>.json` (every request observed, per step) and `versions_<runId>.json` (what produced the run).
@@ -282,7 +348,7 @@ Pull requests are welcome. The repository follows [git flow](https://danielkumme
 - branch from `develop` and open the pull request against `develop`;
 - write commit messages and the PR title as [Conventional Commits](https://www.conventionalcommits.org/), in English: PRs are squash-merged, and [git-cliff](https://git-cliff.org/) builds `CHANGELOG.md` from those titles;
 - keep one logical change per pull request;
-- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of two journeys, then checks how the CLI handles conflicting browser options, an invalid config, an unreachable site, a failed action and a step timeout, and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
+- run `pnpm smoke` first: it serves a small local site from `ci/site/`, checks the reports of two journeys, then checks how the CLI handles conflicting browser options, an invalid config, an unreachable site, a failed action and a step timeout, then `--check` on valid and broken journeys (from the `ci/site/check/` page), and the EcoIndex computation on fixed values. CI runs it on Node 22, 24 and 26.
 
 ## License
 
