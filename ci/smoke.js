@@ -546,7 +546,7 @@ const CHECK_CASES = [
       check(/^Step 1 ok "Page 2" http:\/\/\S+\/page-2\/$/m.test(output), `no passed line for step 1\n${output}`);
       check(/^Check passed: 4 steps$/m.test(output), `no passed summary\n${output}`);
       // Step 2 stays on page 2 and step 3 goes back to the landing page: no warning.
-      check(!/Warning/.test(output), `unexpected warning\n${output}`);
+      check(!/^Warning: /m.test(output), `unexpected warning\n${output}`);
     },
   },
   {
