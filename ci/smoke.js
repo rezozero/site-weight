@@ -121,7 +121,7 @@ const LAZY_IMAGE_QUERY = "?below-the-fold";
 // Async on purpose: a synchronous spawn would block the site server running in
 // this same process.
 function runCli(args, env) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI_PATH, ...args], { env });
     let output = "";
     let stdout = "";
@@ -132,7 +132,14 @@ function runCli(args, env) {
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
-    child.on("close", (status) => resolve({ status, output, stdout }));
+    child.on("close", (status) => {
+      // Every run, whatever the journey: the CLI must not use a deprecated Node API.
+      if (/DeprecationWarning/.test(output)) {
+        reject(new Error(`site-weight ${args.join(" ")}: deprecation warning\n${output}`));
+        return;
+      }
+      resolve({ status, output, stdout });
+    });
   });
 }
 

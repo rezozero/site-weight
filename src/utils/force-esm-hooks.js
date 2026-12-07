@@ -1,5 +1,5 @@
-// Module customization hooks, registered by load-config.js with `module.register`.
-// They run in a separate loader thread: keep this file free of side effects.
+// Synchronous module customization hooks, registered by load-config.js with
+// `module.registerHooks`. They run in the main thread, on every import and require.
 
 import { readFileSync } from "node:fs";
 import { Script } from "node:vm";
@@ -24,8 +24,8 @@ function hasModuleSyntax(source) {
 // A local `.js` file imported by the journey inherits FORCE_ESM_PARAM when it
 // is written as an ES module, so it loads as one too. CommonJS helpers and
 // packages from node_modules resolve as usual.
-export async function resolve(specifier, context, nextResolve) {
-  const result = await nextResolve(specifier, context);
+export function resolve(specifier, context, nextResolve) {
+  const result = nextResolve(specifier, context);
   if (!hasForceEsmParam(context.parentURL) || !result.url.startsWith("file:")) {
     return result;
   }
@@ -44,7 +44,7 @@ export async function resolve(specifier, context, nextResolve) {
 
 // Load a URL carrying FORCE_ESM_PARAM as an ES module, whatever the "type"
 // of the nearest package.json says about `.js` files.
-export async function load(url, context, nextLoad) {
+export function load(url, context, nextLoad) {
   if (hasForceEsmParam(url)) {
     return nextLoad(url, { ...context, format: "module" });
   }

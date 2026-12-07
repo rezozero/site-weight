@@ -15,7 +15,7 @@ This repo contains a small Playwright-based CLI that measures network weight for
 
 ## Install
 
-Node 22 or later (any maintained LTS). Run it without installing:
+Node 22.15 or later (any maintained LTS). Run it without installing:
 
 ```bash
 npx @rezo-zero/site-weight ./journey.js
