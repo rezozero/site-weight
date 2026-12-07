@@ -1,20 +1,9 @@
 import path from "node:path";
 
-import { chromium } from "playwright";
-
 import { logProgress, warnProgress } from "../utils/logger.js";
 import { computeEcoindex, computeJourneyEcoindex } from "../utils/ecoindex.js";
 import { createRunFolder } from "../utils/run-folder.js";
-import {
-  LINK_CLICK_TIMEOUT_MS,
-  NAVIGATION_TIMEOUT_MS,
-  SELECTOR_TIMEOUT_MS,
-  sleep,
-  StepTimeoutError,
-  withTimeout,
-} from "../utils/time.js";
-import { collectVersions } from "../utils/versions.js";
-import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
+import { NAVIGATION_TIMEOUT_MS, sleep, StepTimeoutError, withTimeout } from "../utils/time.js";
 import {
   autoScrollIfEnabled,
   bindResponseFallback,
@@ -24,7 +13,7 @@ import {
   raiseResourceTimingBuffer,
   settle,
 } from "./collect-metrics.js";
-import { findLink, linkLocator } from "./find-link.js";
+import { performAction, stepActions, withBrowserContext } from "./journey-actions.js";
 import { resolveStepTimeoutMs } from "./load-config.js";
 
 // In "cumulative" mode, the transferred size and the request count of a step
@@ -51,34 +40,26 @@ function createModeAccumulator(mode) {
 const DEFAULT_SETTLE_PAUSE_MS = 1000;
 
 // `outRoot`, `viewport`, `headed`, `channel` and `executablePath` come from the
-// CLI; `viewport` overrides the journey's. Without `channel` or
-// `executablePath`, the browser is Playwright's bundled Chromium.
-// Each run gets its own folder in `outRoot`, `<journey-folder>/reports/` by default.
+// CLI (see withBrowserContext). Each run gets its own folder in `outRoot`,
+// `<journey-folder>/reports/` by default.
 export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = false, channel, executablePath }) {
   const stepTimeoutMs = resolveStepTimeoutMs(cfg);
-  const browser = await chromium.launch({ headless: !headed, channel, executablePath });
-  try {
-    const versions = collectVersions(browser, { channel, executablePath });
-    logProgress(`Browser ${versions.browser.name} ${versions.browser.version}, Playwright ${versions.playwright}`);
-    return await runJourneyInBrowser({
+  return withBrowserContext(
+    { cfg, viewport, headed, channel, executablePath, log: logProgress },
+    ({ context, versions, viewport: resolvedViewport }) => runJourneyInContext({
       cfg,
-      browser,
+      context,
       versions,
       stepTimeoutMs,
       outRoot: outRoot ?? path.join(path.dirname(cfgPath), "reports"),
-      viewport: viewport ?? cfg.viewport ?? DEFAULT_VIEWPORT,
-    });
-  } finally {
-    // Also on failure: a leftover headless Chromium keeps running otherwise.
-    await browser.close();
-  }
+      viewport: resolvedViewport,
+    })
+  );
 }
 
-async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outRoot, viewport }) {
+async function runJourneyInContext({ cfg, context, versions, stepTimeoutMs, outRoot, viewport }) {
   const startedAt = new Date();
 
-  logProgress(`Viewport ${viewport.width}x${viewport.height}`);
-  const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
   await raiseResourceTimingBuffer(context);
   const page = await context.newPage();
 
@@ -93,81 +74,6 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
   const windowEndTimes = new Map();
   const { cdpReq, decompressedFallbackByRequestId } = createCdpTracker(client, () => currentStepIndex);
   bindResponseFallback(page, decompressedFallbackByRequestId, cdpReq, () => currentStepIndex);
-
-  async function executeAction(stepAction, step) {
-    if (stepAction.action === "goto") {
-      await page.goto(stepAction.url, { waitUntil: "domcontentloaded" });
-      return { action: "goto", linkMatch: "", navigationFallback: "", navigationTarget: stepAction.url || "" };
-    }
-
-    if (stepAction.action === "linkOrLocation") {
-      const linkMatch = await findLink(page, stepAction);
-
-      if (linkMatch.match !== "none" && linkMatch.href) {
-        const locator = linkLocator(page, linkMatch.href);
-        try {
-          await locator.scrollIntoViewIfNeeded();
-          await locator.click({ timeout: LINK_CLICK_TIMEOUT_MS });
-        } catch {
-          try {
-            await locator.click({ force: true, timeout: LINK_CLICK_TIMEOUT_MS });
-          } catch {
-            const currentUrl = page.url();
-            warnProgress(
-              `Click failed for ${stepAction.absoluteUrl} (current page: ${currentUrl}). Using window.location.href.`
-            );
-            await page.evaluate((target) => {
-              window.location.href = target;
-            }, stepAction.absoluteUrl);
-            return {
-              action: "location",
-              linkMatch: "none",
-              navigationFallback: "window.location.href",
-              navigationTarget: stepAction.absoluteUrl || "",
-            };
-          }
-        }
-
-        return {
-          action: "click",
-          linkMatch: linkMatch.match,
-          navigationFallback: "",
-          navigationTarget: stepAction.absoluteUrl || "",
-        };
-      }
-
-      const currentUrl = page.url();
-      warnProgress(
-        `No matching link for ${stepAction.absoluteUrl} (current page: ${currentUrl}). Using window.location.href.`
-      );
-      await page.evaluate((target) => {
-        window.location.href = target;
-      }, stepAction.absoluteUrl);
-      return {
-        action: "location",
-        linkMatch: "none",
-        navigationFallback: "window.location.href",
-        navigationTarget: stepAction.absoluteUrl || "",
-      };
-    }
-
-    if (stepAction.action === "click") {
-      await page.waitForSelector(stepAction.selector, { state: "visible", timeout: SELECTOR_TIMEOUT_MS });
-      await page.click(stepAction.selector);
-      return { action: "click", linkMatch: "", navigationFallback: "", navigationTarget: "" };
-    }
-
-    if (stepAction.action === "waitForSelector") {
-      await page.waitForSelector(stepAction.selector, { state: stepAction.state || "visible", timeout: SELECTOR_TIMEOUT_MS });
-      return { action: "waitForSelector", linkMatch: "", navigationFallback: "", navigationTarget: "" };
-    }
-
-    if (stepAction.action === "noop") {
-      return { action: "noop", linkMatch: "", navigationFallback: "", navigationTarget: "" };
-    }
-
-    throw new Error(`Unknown step.action: ${stepAction.action}`);
-  }
 
   // Lets the step's late requests land, scrolls if enabled, then lets the
   // requests triggered by the scroll land too.
@@ -225,7 +131,6 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
     logProgress(`Step ${idx} starting action=${startAction}${startTargetSuffix} name=${startName}`);
     const actionStartMs = Date.now();
 
-    const actions = Array.isArray(step.actions) && step.actions.length > 0 ? step.actions : [step];
     const actionNames = [];
     const actionErrors = [];
     const linkMatches = [];
@@ -233,9 +138,9 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
     let navigationTarget = "";
     const urlBefore = page.url();
 
-    for (const actionItem of actions) {
+    for (const actionItem of stepActions(step)) {
       try {
-        const result = await executeAction(actionItem, step);
+        const result = await performAction(page, actionItem);
         if (result.action) actionNames.push(result.action);
         if (result.linkMatch) linkMatches.push(result.linkMatch);
         if (result.navigationFallback) navigationFallbacks.push(result.navigationFallback);
@@ -283,7 +188,7 @@ async function runJourneyInBrowser({ cfg, browser, versions, stepTimeoutMs, outR
   const startActionMs = Date.now();
   await withTimeout(
     (async () => {
-      await page.goto(cfg.startUrl, { waitUntil: "domcontentloaded" });
+      await performAction(page, { action: "goto", url: cfg.startUrl });
       await settleStep();
     })(),
     stepTimeoutMs,
