@@ -1,3 +1,4 @@
+import { emulationReport } from "../utils/emulation.js";
 import { NAVIGATION_TIMEOUT_MS, StepTimeoutError, withTimeout } from "../utils/time.js";
 import { normalizeTrailingSlash } from "../utils/url.js";
 import { linkLocator } from "./find-link.js";
@@ -42,17 +43,17 @@ function waitForIdle(page) {
   return page.waitForLoadState("networkidle", { timeout: IDLE_TIMEOUT_MS }).catch(() => {});
 }
 
-// Performs `cfg`'s journey in the browser and viewport of a measured run, to
-// tell whether each step can be performed, without measuring anything.
+// Performs `cfg`'s journey in the browser, viewport and emulation of a measured
+// run, to tell whether each step can be performed, without measuring anything.
 // Stops at the first failing step. `onStep` gets each step result as it ends.
-export async function checkJourney({ cfg, viewport, headed = false, channel, executablePath, onProgress, onStep }) {
+export async function checkJourney({ cfg, viewport, emulation, headed = false, channel, executablePath, onProgress, onStep }) {
   const stepTimeoutMs = resolveStepTimeoutMs(cfg);
   return withBrowserContext(
-    { cfg, viewport, headed, channel, executablePath, log: (message) => onProgress?.(message) },
-    async ({ context, viewport: resolvedViewport }) => {
+    { cfg, viewport, emulation, headed, channel, executablePath, log: (message) => onProgress?.(message) },
+    async ({ context, viewport: resolvedViewport, emulation: resolvedEmulation }) => {
       const page = await context.newPage();
       const result = await checkSteps({ cfg, page, stepTimeoutMs, onStep });
-      return { ...result, viewport: resolvedViewport };
+      return { ...result, viewport: resolvedViewport, ...emulationReport(resolvedEmulation) };
     }
   );
 }

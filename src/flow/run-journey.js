@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { logProgress, warnProgress } from "../utils/logger.js";
 import { computeEcoindex, computeJourneyEcoindex } from "../utils/ecoindex.js";
+import { emulationReport } from "../utils/emulation.js";
 import { createRunFolder } from "../utils/run-folder.js";
 import { NAVIGATION_TIMEOUT_MS, sleep, StepTimeoutError, withTimeout } from "../utils/time.js";
 import {
@@ -39,25 +40,26 @@ function createModeAccumulator(mode) {
 // requests that start after the network went idle (hydration, lazy widgets).
 const DEFAULT_SETTLE_PAUSE_MS = 1000;
 
-// `outRoot`, `viewport`, `headed`, `channel` and `executablePath` come from the
-// CLI (see withBrowserContext). Each run gets its own folder in `outRoot`,
-// `<journey-folder>/reports/` by default.
-export async function runJourney({ cfg, cfgPath, outRoot, viewport, headed = false, channel, executablePath }) {
+// `outRoot`, `viewport`, `emulation`, `headed`, `channel` and `executablePath`
+// come from the CLI (see withBrowserContext). Each run gets its own folder in
+// `outRoot`, `<journey-folder>/reports/` by default.
+export async function runJourney({ cfg, cfgPath, outRoot, viewport, emulation, headed = false, channel, executablePath }) {
   const stepTimeoutMs = resolveStepTimeoutMs(cfg);
   return withBrowserContext(
-    { cfg, viewport, headed, channel, executablePath, log: logProgress },
-    ({ context, versions, viewport: resolvedViewport }) => runJourneyInContext({
+    { cfg, viewport, emulation, headed, channel, executablePath, log: logProgress },
+    ({ context, versions, viewport: resolvedViewport, emulation: resolvedEmulation }) => runJourneyInContext({
       cfg,
       context,
       versions,
       stepTimeoutMs,
       outRoot: outRoot ?? path.join(path.dirname(cfgPath), "reports"),
       viewport: resolvedViewport,
+      emulation: resolvedEmulation,
     })
   );
 }
 
-async function runJourneyInContext({ cfg, context, versions, stepTimeoutMs, outRoot, viewport }) {
+async function runJourneyInContext({ cfg, context, versions, stepTimeoutMs, outRoot, viewport, emulation }) {
   const startedAt = new Date();
 
   await raiseResourceTimingBuffer(context);
@@ -240,6 +242,8 @@ async function runJourneyInContext({ cfg, context, versions, stepTimeoutMs, outR
     runId,
     generatedAt: new Date().toISOString(),
     viewport: { width: viewport.width, height: viewport.height },
+    // Left out of a default run, whose reports stay as they were.
+    ...emulationReport(emulation),
     versions,
     steps: [],
   };

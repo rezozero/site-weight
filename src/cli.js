@@ -6,6 +6,7 @@ import { checkJourney } from "./flow/check-journey.js";
 import { loadConfig } from "./flow/load-config.js";
 import { runJourney } from "./flow/run-journey.js";
 import { writeReport } from "./flow/write-report.js";
+import { isUserAgent, parseDeviceScaleFactor } from "./utils/emulation.js";
 import { logProgress, logProgressToStderr } from "./utils/logger.js";
 import { parseViewport } from "./utils/viewport.js";
 
@@ -17,6 +18,10 @@ Options:
                      exits with 1 at the first step that fails
   --json             With --check, prints the result as JSON on stdout
   --viewport <WxH>   Browser viewport, e.g. 1920x1080 (default: the journey "viewport", else 1920x1080)
+  --device-scale-factor <n>
+                     Device pixel ratio, e.g. 1.75 (default: the journey "deviceScaleFactor", else 1)
+  --user-agent <ua>  User agent the browser sends (default: the journey "userAgent", else the browser's)
+  --mobile           Emulates a mobile device with a touch screen: sets "isMobile" and "hasTouch"
   --headed           Show the browser window instead of running headless
   --channel <name>   Browser channel installed on this machine, e.g. chrome, msedge
                      (env SITE_WEIGHT_CHANNEL; default: Playwright's bundled Chromium)
@@ -40,6 +45,9 @@ function parseCliArgs(args) {
         check: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         viewport: { type: "string" },
+        "device-scale-factor": { type: "string" },
+        "user-agent": { type: "string" },
+        mobile: { type: "boolean", default: false },
         headed: { type: "boolean", default: false },
         channel: { type: "string" },
         "executable-path": { type: "string" },
@@ -73,6 +81,7 @@ function parseCliArgs(args) {
     }
   }
 
+  const emulation = parseEmulation(values);
   const { channel, executablePath } = resolveBrowser(values, process.env);
 
   return {
@@ -81,10 +90,36 @@ function parseCliArgs(args) {
     executablePath,
     outRoot: values.out === undefined ? undefined : path.resolve(process.cwd(), values.out),
     viewport,
+    emulation,
     headed: values.headed,
     check: values.check,
     json: values.json,
   };
+}
+
+// The emulation options given on the command line; each one overrides the
+// journey key of the same name.
+function parseEmulation(cliValues) {
+  const emulation = {};
+  const factor = cliValues["device-scale-factor"];
+  if (factor !== undefined) {
+    emulation.deviceScaleFactor = parseDeviceScaleFactor(factor);
+    if (emulation.deviceScaleFactor === null) {
+      throw new UsageError(`Invalid --device-scale-factor "${factor}": expected a positive number, e.g. 1.75.`);
+    }
+  }
+  const userAgent = cliValues["user-agent"];
+  if (userAgent !== undefined) {
+    if (!isUserAgent(userAgent)) {
+      throw new UsageError("Invalid --user-agent: expected a non-empty string.");
+    }
+    emulation.userAgent = userAgent;
+  }
+  if (cliValues.mobile) {
+    emulation.isMobile = true;
+    emulation.hasTouch = true;
+  }
+  return emulation;
 }
 
 // The browser to launch: the CLI options, else the environment, which serves
@@ -128,6 +163,7 @@ async function main() {
     cfgPath,
     outRoot: options.outRoot,
     viewport: options.viewport,
+    emulation: options.emulation,
     headed: options.headed,
     channel: options.channel,
     executablePath: options.executablePath,
@@ -171,6 +207,7 @@ async function runCheck(cfg, options, progress) {
   const result = await checkJourney({
     cfg,
     viewport: options.viewport,
+    emulation: options.emulation,
     headed: options.headed,
     channel: options.channel,
     executablePath: options.executablePath,

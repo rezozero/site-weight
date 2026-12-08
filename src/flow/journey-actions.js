@@ -1,24 +1,32 @@
 import { chromium } from "playwright";
 
+import { describeEmulation, emulationContextOptions, isDefaultEmulation, resolveEmulation } from "../utils/emulation.js";
 import { warnProgress } from "../utils/logger.js";
 import { LINK_CLICK_TIMEOUT_MS, SELECTOR_TIMEOUT_MS } from "../utils/time.js";
 import { collectVersions } from "../utils/versions.js";
 import { DEFAULT_VIEWPORT } from "../utils/viewport.js";
 import { findLink, linkLocator } from "./find-link.js";
 
-// Launches the browser of a run, logs it and the viewport through `log`, opens
-// a browser context at the viewport and hands it to `use`. `viewport` comes
-// from the CLI and overrides the journey's. Without `channel` or
-// `executablePath`, the browser is Playwright's bundled Chromium.
-export async function withBrowserContext({ cfg, viewport, headed = false, channel, executablePath, log }, use) {
+// Launches the browser of a run, logs it, the viewport and the device emulation
+// through `log`, opens a browser context with them and hands it to `use`.
+// `viewport` and `emulation` come from the CLI and override the journey's.
+// Without `channel` or `executablePath`, the browser is Playwright's bundled Chromium.
+export async function withBrowserContext({ cfg, viewport, emulation, headed = false, channel, executablePath, log }, use) {
   const { width, height } = viewport ?? cfg.viewport ?? DEFAULT_VIEWPORT;
+  const resolvedEmulation = resolveEmulation(cfg, emulation);
   const browser = await chromium.launch({ headless: !headed, channel, executablePath });
   try {
     const versions = collectVersions(browser, { channel, executablePath });
     log(`Browser ${versions.browser.name} ${versions.browser.version}, Playwright ${versions.playwright}`);
     log(`Viewport ${width}x${height}`);
-    const context = await browser.newContext({ viewport: { width, height } });
-    return await use({ context, versions, viewport: { width, height } });
+    if (!isDefaultEmulation(resolvedEmulation)) {
+      log(`Emulation: ${describeEmulation(resolvedEmulation)}`);
+    }
+    const context = await browser.newContext({
+      viewport: { width, height },
+      ...emulationContextOptions(resolvedEmulation),
+    });
+    return await use({ context, versions, viewport: { width, height }, emulation: resolvedEmulation });
   } finally {
     // Also on failure: a leftover headless Chromium keeps running otherwise.
     await browser.close();

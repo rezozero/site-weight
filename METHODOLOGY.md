@@ -42,6 +42,7 @@ Differences with an EcoIndex result:
 - **Browser engine.** The tool uses Chromium, by default the build bundled with Playwright; it can also run in another Chromium-based browser, such as Google Chrome or Microsoft Edge. EcoIndex currently uses Firefox. Image formats, prefetching or third-party scripts can differ from one browser to the other, and from one version to the next: each run records the browser and its version, so two runs made with different browsers can be told apart.
 - **Timing.** EcoIndex waits a fixed time before and after scrolling. The tool waits for the network to go idle, then pauses, before and after scrolling (see `settle` in the README). A request that starts late can fall on either side of the measurement in both tools.
 - **Settings.** A journey can change the window size, turn the scroll off or limit its duration. With other settings than the defaults, the score of the first page is no longer comparable with an EcoIndex result.
+- **Mobile emulation.** A journey can emulate a phone: screen density, user agent, touch screen, mobile layout. EcoIndex has no mobile measurement: it always measures with a desktop browser. A score measured with mobile emulation is not comparable with an EcoIndex result, the first page included; compare it with other mobile measurements made with the same emulation.
 
 ## Technical overview (brief)
 

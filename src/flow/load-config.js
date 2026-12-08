@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { FORCE_ESM_PARAM, load, resolve } from "../utils/force-esm-hooks.js";
+import { emulationKeysError } from "../utils/emulation.js";
 import { warnProgress } from "../utils/logger.js";
 import { isAbsoluteHttpUrl } from "../utils/url.js";
 import { isViewport } from "../utils/viewport.js";
@@ -77,6 +78,10 @@ function normalizeConfig(rawCfg) {
   }
   if (rawCfg.viewport !== undefined && !isViewport(rawCfg.viewport)) {
     throw new Error("Invalid config: viewport must be { width, height }, in whole pixels.");
+  }
+  const emulationError = emulationKeysError(rawCfg);
+  if (emulationError) {
+    throw new Error(`Invalid config: ${emulationError}`);
   }
 
   const steps = Array.isArray(rawCfg.steps) ? rawCfg.steps : [];
