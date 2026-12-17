@@ -2,7 +2,27 @@
 
 All notable changes to site-weight will be documented in this file.
 
-## [3.0.0](https://github.com/rezozero/site-weight/compare/2.1.0...3.0.0) - 2026-12-01
+## [4.0.0](https://github.com/rezozero/site-weight/compare/2.1.0...4.0.0) - 2026-12-17
+
+### ⚠ Breaking changes
+
+- Site-weight needs Node 22.15 or later, the first Node
+22 release with module.registerHooks().
+
+### Bug Fixes
+
+-  [**breaking**]replace module.register() with module.registerHooks() ([#23](https://github.com/rezozero/site-weight/issues/23)) - ([61684a0](https://github.com/rezozero/site-weight/commit/61684a083b86210ce5916adf63a0fe97992adc34))
+
+### Features
+
+- emulate a mobile device (device scale factor, user agent, touch) ([#26](https://github.com/rezozero/site-weight/issues/26)) - ([372d997](https://github.com/rezozero/site-weight/commit/372d997a83c2e8d3a716c7885d06f0d1053e9db2))
+- add --check to validate a journey before measuring it ([#20](https://github.com/rezozero/site-weight/issues/20)) - ([7af16d9](https://github.com/rezozero/site-weight/commit/7af16d933857f9bf3c19cadc224952d0f617cff4))
+
+### Refactor
+
+- share the browser setup and the actions between a measured run and --check ([#22](https://github.com/rezozero/site-weight/issues/22)) - ([ac9d347](https://github.com/rezozero/site-weight/commit/ac9d347e2cf6566b9603d046d9ad38040310ac31))
+
+## [2.1.0](https://github.com/rezozero/site-weight/compare/2.0.0...2.1.0) - 2026-11-23
 
 ### ⚠ Breaking changes
 
@@ -11,11 +31,6 @@ All notable changes to site-weight will be documented in this file.
 ### Features
 
 -  [**breaking**]let callers choose the Playwright version and the browser, and record versions in reports ([#18](https://github.com/rezozero/site-weight/issues/18)) - ([74b2b6c](https://github.com/rezozero/site-weight/commit/74b2b6ccc4a4678ff9bc9d4da00efd80364bbb6a))
-
-## [2.1.0](https://github.com/rezozero/site-weight/compare/2.0.0...2.1.0) - 2026-11-23
-
-### Features
-
 - add greenhouse gas and water columns to the reports ([#16](https://github.com/rezozero/site-weight/issues/16)) - ([bf296f4](https://github.com/rezozero/site-weight/commit/bf296f43b34c1f89b1eca2bc6f3e458f237a3210))
 
 ## [2.0.0](https://github.com/rezozero/site-weight/compare/1.0.0...2.0.0) - 2026-11-18
@@ -24,8 +39,6 @@ All notable changes to site-weight will be documented in this file.
 
 - Measure and score pages like EcoIndex_python ([#12](https://github.com/rezozero/site-weight/issues/12))
 - Write each run to reports/<date>_<journey>/ ([#10](https://github.com/rezozero/site-weight/issues/10))
-- Require Node.js 22 or later (1.0.0 accepted 18.12)
-- Remove the `main` entry point and `src/index.js`: the package is a CLI only
 
 ### Bug Fixes
 
