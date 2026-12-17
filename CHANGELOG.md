@@ -2,6 +2,25 @@
 
 All notable changes to site-weight will be documented in this file.
 
+## [4.0.0](https://github.com/rezozero/site-weight/compare/3.0.0...4.0.0) - 2026-12-17
+
+### ⚠ Breaking changes
+
+- Site-weight needs Node 22.15 or later, the first Node 22 release with module.registerHooks().
+
+### Bug Fixes
+
+-  [**breaking**]replace module.register() with module.registerHooks() ([#23](https://github.com/rezozero/site-weight/issues/23)) - ([61684a0](https://github.com/rezozero/site-weight/commit/61684a083b86210ce5916adf63a0fe97992adc34))
+
+### Features
+
+- emulate a mobile device (device scale factor, user agent, touch) ([#26](https://github.com/rezozero/site-weight/issues/26)) - ([372d997](https://github.com/rezozero/site-weight/commit/372d997a83c2e8d3a716c7885d06f0d1053e9db2))
+- add --check to validate a journey before measuring it ([#20](https://github.com/rezozero/site-weight/issues/20)) - ([7af16d9](https://github.com/rezozero/site-weight/commit/7af16d933857f9bf3c19cadc224952d0f617cff4))
+
+### Refactor
+
+- share the browser setup and the actions between a measured run and --check ([#22](https://github.com/rezozero/site-weight/issues/22)) - ([ac9d347](https://github.com/rezozero/site-weight/commit/ac9d347e2cf6566b9603d046d9ad38040310ac31))
+
 ## [3.0.0](https://github.com/rezozero/site-weight/compare/2.1.0...3.0.0) - 2026-12-01
 
 ### ⚠ Breaking changes
