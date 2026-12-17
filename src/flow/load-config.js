@@ -1,22 +1,34 @@
 import fs from "node:fs";
-import { register } from "node:module";
+import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { FORCE_ESM_PARAM } from "../utils/force-esm-hooks.js";
+import { FORCE_ESM_PARAM, load, resolve } from "../utils/force-esm-hooks.js";
+import { emulationKeysError } from "../utils/emulation.js";
 import { warnProgress } from "../utils/logger.js";
 import { isAbsoluteHttpUrl } from "../utils/url.js";
 import { isViewport } from "../utils/viewport.js";
 
 const JOURNEY_MODES = ["per_step", "cumulative"];
 
+const DEFAULT_STEP_TIMEOUT_MS = 120000;
+
+// The journey's `stepTimeoutMs`, validated, or the default.
+export function resolveStepTimeoutMs(cfg) {
+  const stepTimeoutMs = Number(cfg.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS);
+  if (!Number.isFinite(stepTimeoutMs) || stepTimeoutMs <= 0) {
+    throw new Error("Invalid config: stepTimeoutMs must be a positive number of milliseconds.");
+  }
+  return stepTimeoutMs;
+}
+
 const COMMONJS_GLOBAL_ERROR = /\b(module|exports|require) is not defined\b/;
 
 // journey.js is written as an ES module (`export default`), but Node reads a
 // `.js` file as CommonJS when the user's package.json has no "type": "module".
-// The hook forces the module format for this import only.
+// The hooks force the module format for this import only.
 async function importJourneyModule(cfgPath) {
-  register("../utils/force-esm-hooks.js", import.meta.url);
+  registerHooks({ resolve, load });
 
   const esmUrl = pathToFileURL(cfgPath);
   esmUrl.searchParams.set(FORCE_ESM_PARAM, "");
@@ -66,6 +78,10 @@ function normalizeConfig(rawCfg) {
   }
   if (rawCfg.viewport !== undefined && !isViewport(rawCfg.viewport)) {
     throw new Error("Invalid config: viewport must be { width, height }, in whole pixels.");
+  }
+  const emulationError = emulationKeysError(rawCfg);
+  if (emulationError) {
+    throw new Error(`Invalid config: ${emulationError}`);
   }
 
   const steps = Array.isArray(rawCfg.steps) ? rawCfg.steps : [];

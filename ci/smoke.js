@@ -84,6 +84,56 @@ const JOURNEYS = [
     expectedViewport: { width: 1024, height: 768 },
     expectedBrowser: { name: "chromium", channel: null, executable_path: BUNDLED_CHROMIUM_PATH },
   },
+  {
+    // A phone set by the journey's own keys.
+    file: "journey.device.js",
+    runSlug: "smoke-device",
+    cliArgs: [],
+    env: {},
+    useOutOption: false,
+    cumulative: false,
+    expectedPaths: ["/", "/device/"],
+    expectedViewport: { width: 412, height: 823 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: {
+      device_scale_factor: 1.75,
+      user_agent: "site-weight smoke (journey)",
+      is_mobile: true,
+      has_touch: true,
+    },
+    // What the /device/ page reads from the browser: isMobile lays out a page
+    // without meta viewport 980 px wide, hasTouch makes the pointer coarse.
+    expectedDevice: { dpr: "1.75", coarse: "true", layout: "980", ua: "site-weight smoke (journey)" },
+  },
+  {
+    file: "journey.device.js",
+    label: "journey.device.js --device-scale-factor --user-agent",
+    runSlug: "smoke-device",
+    // The CLI options override the journey's keys; the others still apply.
+    cliArgs: ["--device-scale-factor", "3", "--user-agent", "site-weight smoke (cli)"],
+    env: {},
+    useOutOption: false,
+    cumulative: false,
+    expectedPaths: ["/", "/device/"],
+    expectedViewport: { width: 412, height: 823 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: { device_scale_factor: 3, user_agent: "site-weight smoke (cli)", is_mobile: true, has_touch: true },
+    expectedDevice: { dpr: "3", coarse: "true", layout: "980", ua: "site-weight smoke (cli)" },
+  },
+  {
+    file: "journey.urls.js",
+    label: "journey.urls.js --mobile",
+    runSlug: "smoke-urls",
+    // --mobile on a journey without emulation keys: a measured run records it.
+    cliArgs: ["--mobile"],
+    env: {},
+    useOutOption: false,
+    cumulative: true,
+    expectedPaths: ["/", "/page-2/"],
+    expectedViewport: { width: 1024, height: 768 },
+    expectedBrowser: { name: "chromium", channel: null, executable_path: null },
+    expectedEmulation: { device_scale_factor: 1, user_agent: null, is_mobile: true, has_touch: true },
+  },
 ];
 
 const HUMAN_COLUMNS = 13;
@@ -121,16 +171,25 @@ const LAZY_IMAGE_QUERY = "?below-the-fold";
 // Async on purpose: a synchronous spawn would block the site server running in
 // this same process.
 function runCli(args, env) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI_PATH, ...args], { env });
     let output = "";
+    let stdout = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
+      stdout += chunk;
     });
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
-    child.on("close", (status) => resolve({ status, output }));
+    child.on("close", (status) => {
+      // Every run, whatever the journey: the CLI must not use a deprecated Node API.
+      if (/DeprecationWarning/.test(output)) {
+        reject(new Error(`site-weight ${args.join(" ")}: deprecation warning\n${output}`));
+        return;
+      }
+      resolve({ status, output, stdout });
+    });
   });
 }
 
@@ -307,6 +366,14 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
     width === expected.width && height === expected.height,
     `${label}: viewport ${width}x${height}, expected ${expected.width}x${expected.height}`
   );
+  // Without emulation, the reports have no "emulation" key: they stay as they were.
+  check(
+    JSON.stringify(details.emulation) === JSON.stringify(journey.expectedEmulation),
+    `${label}: emulation ${JSON.stringify(details.emulation)}, expected ${JSON.stringify(journey.expectedEmulation)}`
+  );
+  if (journey.expectedDevice) {
+    checkDeviceProbe(details, journey.expectedDevice, label);
+  }
   check(
     details.steps[0].requests.some((request) => request.url.endsWith(LAZY_IMAGE_QUERY)),
     `${label}: the lazy image at the bottom of the home page was not loaded by the scroll`
@@ -319,6 +386,19 @@ function checkReports(journey, reportsRoot, baseUrl, label) {
     `${label}: requests JSON versions ${JSON.stringify(details.versions)} differ from ${versionsJson}`
   );
   return reportDir;
+}
+
+// The device the /device/ page saw, from the URL of the image it requested.
+function checkDeviceProbe(details, expected, label) {
+  const probe = details.steps
+    .flatMap((step) => step.requests)
+    .map((request) => new URL(request.url))
+    .find((url) => url.pathname === "/logo.svg" && url.searchParams.has("device"));
+  check(probe, `${label}: the /device/ page requested no probe image`);
+  for (const [key, value] of Object.entries(expected)) {
+    const seen = probe.searchParams.get(key);
+    check(seen === value, `${label}: the /device/ page saw ${key} "${seen}", expected "${value}"`);
+  }
 }
 
 // The EcoIndex formula and the journey score, on fixed values.
@@ -425,6 +505,50 @@ const FAILURE_CASES = [
     output: new RegExp(MISSING_BROWSER_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   },
   {
+    label: "--json without --check",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--json"],
+    output: /--json requires --check/,
+  },
+  {
+    label: "--check with --out",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--check", "--out", "out"],
+    output: /--check writes no report: --out does not apply/,
+  },
+  {
+    label: "invalid deviceScaleFactor",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), deviceScaleFactor: 0 }),
+    output: /deviceScaleFactor must be a positive number/,
+  },
+  {
+    label: "invalid isMobile",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), isMobile: "yes" }),
+    output: /isMobile must be true or false/,
+  },
+  {
+    label: "invalid hasTouch",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), hasTouch: 1 }),
+    output: /hasTouch must be true or false/,
+  },
+  {
+    label: "invalid userAgent",
+    journey: ({ baseUrl }) => ({ ...NOOP_JOURNEY({ baseUrl }), userAgent: "" }),
+    output: /userAgent must be a non-empty string/,
+  },
+  {
+    label: "invalid --device-scale-factor",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--device-scale-factor", "0"],
+    output: /Invalid --device-scale-factor "0"/,
+  },
+  {
+    label: "empty --user-agent",
+    journey: NOOP_JOURNEY,
+    cliArgs: ["--user-agent", " "],
+    output: /Invalid --user-agent/,
+  },
+  {
     label: "invalid startUrl",
     journey: () => ({ name: "Smoke bad start", startUrl: "example.com", steps: [{ action: "noop" }] }),
     output: /steps require startUrl/,
@@ -490,6 +614,222 @@ async function checkFailureCase(failureCase, urls) {
     if (!KEEP_REPORTS) {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
+  }
+}
+
+// --check validates a journey without measuring it. `journey` is a smoke
+// journey file, or a function of the local site URL that builds one. Every
+// case must exit with `status` and leave no run folder behind; `verify` gets
+// the CLI output, its stdout parsed as JSON with --json, and the site URL.
+const CHECK_PAGE = "/check/";
+const checkUrlsJourney = (...paths) => ({ baseUrl }) => ({
+  name: "Smoke check urls",
+  urls: paths.map((urlPath) => new URL(urlPath, baseUrl).toString()),
+});
+const checkStepsJourney = (...steps) => ({ baseUrl }) => ({
+  name: "Smoke check steps",
+  startUrl: new URL(CHECK_PAGE, baseUrl).toString(),
+  // A step can be a function of the site URL, for a goto.
+  steps: [{ name: "Check page", action: "noop" }, ...steps.map((step) => (typeof step === "function" ? step(baseUrl) : step))],
+});
+
+// The single failed step of a --check --json result, after `okCount` passed ones.
+function checkFailedStep(json, { okCount, reason, urlPath, stepCount }, baseUrl, label) {
+  check(json.ok === false, `${label}: ok ${json.ok}, expected false`);
+  check(json.step_count === stepCount, `${label}: step_count ${json.step_count}, expected ${stepCount}`);
+  check(json.steps.length === okCount + 1, `${label}: ${json.steps.length} steps reported, expected ${okCount + 1}`);
+  check(json.steps.slice(0, okCount).every((step) => step.status === "ok"), `${label}: a step before the failure did not pass`);
+  const failed = json.steps.at(-1);
+  check(failed.index === okCount && failed.status === "failed", `${label}: last step ${JSON.stringify(failed)}`);
+  check(failed.reason === reason, `${label}: reason "${failed.reason}", expected "${reason}"`);
+  const expectedUrl = new URL(urlPath, baseUrl).toString();
+  check(failed.url === expectedUrl, `${label}: url ${failed.url}, expected ${expectedUrl}`);
+}
+
+const CHECK_CASES = [
+  {
+    label: "--check steps journey",
+    journey: "journey.steps.js",
+    cliArgs: ["--check"],
+    status: 0,
+    verify: ({ output }) => {
+      check(/^Step 1 ok "Page 2" http:\/\/\S+\/page-2\/$/m.test(output), `no passed line for step 1\n${output}`);
+      check(/^Check passed: 4 steps$/m.test(output), `no passed summary\n${output}`);
+      // Step 2 stays on page 2 and step 3 goes back to the landing page: no warning.
+      check(!/^Warning: /m.test(output), `unexpected warning\n${output}`);
+    },
+  },
+  {
+    label: "--check --json urls journey",
+    journey: "journey.urls.js",
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    verify: ({ json, baseUrl }) => {
+      const urls = json.steps.map((step) => step.url);
+      const expected = ["/", "/page-2/"].map((urlPath) => new URL(urlPath, baseUrl).toString());
+      check(json.ok === true && json.step_count === 2, `ok ${json.ok}, step_count ${json.step_count}`);
+      check(JSON.stringify(urls) === JSON.stringify(expected), `urls ${urls.join(", ")}`);
+      check(json.steps.every((step) => step.status === "ok" && step.reason === null), `a step did not pass`);
+      check(json.warnings.length === 0, `warnings ${JSON.stringify(json.warnings)}`);
+      check(json.emulation === undefined, `emulation ${JSON.stringify(json.emulation)} without any emulation`);
+    },
+  },
+  {
+    // The /device/ link is hidden on a touch screen only: visible on desktop.
+    label: "--check device page on desktop",
+    journey: checkUrlsJourney("/device/", "/page-2/"),
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    verify: ({ json }) => check(json.ok === true, `ok ${json.ok}`),
+  },
+  {
+    label: "--check --mobile link hidden on a touch screen",
+    journey: checkUrlsJourney("/device/", "/page-2/"),
+    cliArgs: ["--check", "--json", "--mobile"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => {
+      checkFailedStep(json, { okCount: 1, reason: "element not visible", urlPath: "/device/", stepCount: 2 }, baseUrl, label);
+      const expected = { device_scale_factor: 1, user_agent: null, is_mobile: true, has_touch: true };
+      check(JSON.stringify(json.emulation) === JSON.stringify(expected), `emulation ${JSON.stringify(json.emulation)}`);
+    },
+  },
+  {
+    label: "--check hasTouch journey key",
+    journey: ({ baseUrl }) => ({ ...checkUrlsJourney("/device/", "/page-2/")({ baseUrl }), hasTouch: true }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "element not visible", urlPath: "/device/", stepCount: 2 },
+      baseUrl,
+      label
+    ),
+  },
+  {
+    label: "--check menu journey that comes back to a page",
+    journey: checkStepsJourney(
+      { name: "Open the menu", action: "click", selector: "#menu-toggle" },
+      { name: "Page 2", action: "click", selector: "#menu a" },
+      { name: "Home", action: "click", selector: "nav a[href='/']" },
+      { name: "Page 2 again", action: "click", selector: "nav a[href='/page-2/']" },
+      (baseUrl) => ({ name: "Back to the landing page", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Home again", action: "click", selector: "main a[href='/']" },
+      (baseUrl) => ({ name: "Landing page again", action: "goto", url: new URL(CHECK_PAGE, baseUrl).toString() }),
+      { name: "Anchor", action: "click", selector: "a[href='#top']" }
+    ),
+    cliArgs: ["--check", "--json"],
+    status: 0,
+    // Coming back to the landing page and following an anchor do not warn.
+    verify: ({ json, baseUrl }) => {
+      check(json.ok === true && json.steps.length === 9, `ok ${json.ok}, ${json.steps.length} steps`);
+      const expected = [
+        { type: "duplicate url", url: new URL("/page-2/", baseUrl).toString(), steps: [2, 4] },
+        { type: "duplicate url", url: new URL("/", baseUrl).toString(), steps: [3, 6] },
+      ];
+      check(JSON.stringify(json.warnings) === JSON.stringify(expected), `warnings ${JSON.stringify(json.warnings)}`);
+    },
+  },
+  {
+    label: "--check link in a closed menu",
+    journey: checkStepsJourney(
+      { name: "Page 2", action: "click", selector: "#menu a" },
+      { name: "Never run", action: "noop" }
+    ),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "element not visible", urlPath: CHECK_PAGE, stepCount: 3 },
+      baseUrl,
+      label
+    ),
+  },
+  {
+    label: "--check missing selector",
+    journey: checkStepsJourney({ name: "Missing", action: "click", selector: "#missing" }),
+    cliArgs: ["--check"],
+    status: 1,
+    verify: ({ output }) => {
+      check(/^Step 1 failed "Missing" http:\/\/\S+\/check\/ - selector not found/m.test(output), `no failed line\n${output}`);
+      check(/^Check failed at step 1: selector not found$/m.test(output), `no failed summary\n${output}`);
+    },
+  },
+  {
+    label: "--check unknown action",
+    journey: checkStepsJourney({ name: "Hover", action: "hover", selector: "#menu-toggle" }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "action failed", urlPath: CHECK_PAGE, stepCount: 2 },
+      baseUrl,
+      label
+    ),
+  },
+  {
+    label: "--check step over stepTimeoutMs",
+    // The selector wait (15 s) outlasts stepTimeoutMs: the step times out first.
+    journey: ({ baseUrl }) => ({
+      ...checkStepsJourney({ name: "Slow", action: "waitForSelector", selector: "#missing" })({ baseUrl }),
+      stepTimeoutMs: 2000,
+    }),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(
+      json,
+      { okCount: 1, reason: "timeout", urlPath: CHECK_PAGE, stepCount: 2 },
+      baseUrl,
+      label
+    ),
+  },
+  ...[
+    ["link in a closed menu (urls)", "/page-2/", "element not visible", CHECK_PAGE],
+    ["covered link", "/check/covered/", "click intercepted", CHECK_PAGE],
+    ["no matching link", "/check/nowhere/", "fallback needed", CHECK_PAGE],
+    ["link that lands elsewhere", "/check/elsewhere/", "unexpected url", "/page-2/"],
+    ["link that does not navigate", "/check/stay/", "no navigation", CHECK_PAGE],
+  ].map(([name, target, reason, urlPath]) => ({
+    label: `--check ${name}`,
+    journey: checkUrlsJourney(CHECK_PAGE, target),
+    cliArgs: ["--check", "--json"],
+    status: 1,
+    verify: ({ json, baseUrl, label }) => checkFailedStep(json, { okCount: 1, reason, urlPath, stepCount: 2 }, baseUrl, label),
+  })),
+];
+
+async function runCheckCase(checkCase, baseUrl) {
+  const { label } = checkCase;
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "site-weight-smoke-"));
+  const journeyPath = path.join(workDir, "journey.js");
+  if (typeof checkCase.journey === "string") {
+    fs.copyFileSync(path.join(CI_DIR, checkCase.journey), journeyPath);
+  } else {
+    fs.writeFileSync(journeyPath, `export default ${JSON.stringify(checkCase.journey({ baseUrl }), null, 2)};\n`);
+  }
+  try {
+    const run = await runCli([workDir, ...checkCase.cliArgs], { ...process.env, SITE_WEIGHT_SMOKE_URL: baseUrl });
+    check(run.status === checkCase.status, `${label}: CLI exited with ${run.status}, expected ${checkCase.status}\n${run.output}`);
+    let json;
+    if (checkCase.cliArgs.includes("--json")) {
+      try {
+        json = JSON.parse(run.stdout);
+      } catch {
+        throw new Error(`${label}: stdout is not JSON\n${run.stdout}`);
+      }
+    }
+    try {
+      checkCase.verify({ output: run.output, json, baseUrl, label });
+    } catch (error) {
+      throw new Error(error.message.startsWith(label) ? error.message : `${label}: ${error.message}`);
+    }
+    check(!fs.existsSync(path.join(workDir, "reports")), `${label}: --check wrote a reports folder`);
+    console.log(`ok ${label}`);
+    return true;
+  } catch (error) {
+    console.error(`FAIL ${error.message}`);
+    return false;
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
@@ -573,6 +913,11 @@ async function main() {
     const closedUrl = `http://127.0.0.1:${await findClosedPort()}/`;
     for (const failureCase of FAILURE_CASES) {
       if (!(await checkFailureCase(failureCase, { baseUrl, closedUrl }))) {
+        failed = true;
+      }
+    }
+    for (const checkCase of CHECK_CASES) {
+      if (!(await runCheckCase(checkCase, baseUrl))) {
         failed = true;
       }
     }

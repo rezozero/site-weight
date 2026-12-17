@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <!-- No meta viewport: with isMobile, the page is laid out 980 px wide. -->
+    <title>Smoke site, device</title>
+    <style>
+      @media (pointer: coarse) {
+        .pointer-fine { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Only the device journey and the --check cases load it. -->
+    <nav class="pointer-fine">
+      <a href="/page-2/">Page 2</a>
+    </nav>
+    <main>
+      <h1>Device</h1>
+      <!-- Reports the emulated device in the URL of a request, which requests_<runId>.json records. -->
+      <script>
+        const probe = new URLSearchParams({
+          dpr: String(window.devicePixelRatio),
+          coarse: String(matchMedia("(pointer: coarse)").matches),
+          layout: String(document.documentElement.clientWidth),
+          ua: navigator.userAgent,
+        });
+        const image = document.createElement("img");
+        image.src = `/logo.svg?device&${probe}`;
+        image.alt = "";
+        document.currentScript.after(image);
+      </script>
+    </main>
+  </body>
+</html>
